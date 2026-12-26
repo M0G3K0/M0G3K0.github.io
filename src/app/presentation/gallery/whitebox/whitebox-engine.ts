@@ -1,0 +1,118 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// Step 1 の検証用寸法。最終的な作品配置や作品データとは独立させる。
+const RATIOS = [1.44, 1.13, 1.06, 2.29, 1.44, 1.43, 1.06, 0.68, 0.71, 0.94, 16 / 9, 16 / 9, 16 / 9];
+
+export class WhiteboxEngine {
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly controls: OrbitControls;
+  private readonly observer: ResizeObserver;
+  private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly materials: THREE.Material[] = [];
+  private readonly textures: THREE.Texture[] = [];
+  private previousTime = 0;
+  private elapsed = 0;
+  private frames = 0;
+
+  constructor(private readonly container: HTMLElement, private readonly stats: HTMLElement, context: WebGL2RenderingContext, canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.scene.background = new THREE.Color('#eeeeee');
+    this.camera.position.set(0, 16, 25);
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.target.set(0, 1, -5);
+    this.controls.enableDamping = true;
+    this.controls.update();
+    this.makeScene();
+    Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none' });
+    this.container.appendChild(canvas);
+    this.observer = new ResizeObserver(() => this.resize());
+    this.observer.observe(container);
+    this.resize();
+    this.renderer.setAnimationLoop((time) => this.render(time));
+  }
+
+  private makeScene(): void {
+    const floorGeometry = new THREE.PlaneGeometry(40, 40);
+    const floorMaterial = new THREE.MeshBasicMaterial({ color: '#dedede' });
+    this.geometries.push(floorGeometry);
+    this.materials.push(floorMaterial);
+    const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+    floor.rotation.x = -Math.PI / 2;
+    this.scene.add(floor);
+    const grid = new THREE.GridHelper(40, 40, '#aaaaaa', '#c4c4c4');
+    grid.position.y = 0.01;
+    this.scene.add(grid);
+    this.geometries.push(grid.geometry);
+    this.materials.push(...(Array.isArray(grid.material) ? grid.material : [grid.material]));
+
+    RATIOS.forEach((ratio, index) => {
+      const height = 2;
+      const geometry = new THREE.PlaneGeometry(height * ratio, height);
+      const label = document.createElement('canvas');
+      label.width = Math.round(512 * ratio);
+      label.height = 512;
+      const ctx = label.getContext('2d');
+      if (!ctx) throw new Error('作品番号を描画できません');
+      ctx.fillStyle = '#fafafa';
+      ctx.fillRect(0, 0, label.width, label.height);
+      ctx.fillStyle = '#555555';
+      ctx.font = '120px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(index + 1).padStart(2, '0'), label.width / 2, label.height / 2);
+      const texture = new THREE.CanvasTexture(label);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const material = new THREE.MeshBasicMaterial({ map: texture });
+      const board = new THREE.Mesh(geometry, material);
+      const row = Math.floor(index / 5);
+      const column = index % 5;
+      board.position.set((column - (row === 2 ? 1 : 2)) * 5, 1.25, -row * 5);
+      this.scene.add(board);
+      this.geometries.push(geometry);
+      this.materials.push(material);
+      this.textures.push(texture);
+    });
+  }
+
+  private resize(): void {
+    const { clientWidth, clientHeight } = this.container;
+    if (!clientWidth || !clientHeight) return;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setSize(clientWidth, clientHeight, false);
+    this.camera.aspect = clientWidth / clientHeight;
+    // 縦長画面でも初期配置全体が視野に収まるよう横方向の視野を確保する。
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(25)) * Math.max(1, 1.5 / this.camera.aspect)));
+    this.camera.updateProjectionMatrix();
+  }
+
+  private render(time: number): void {
+    const delta = this.previousTime ? (time - this.previousTime) / 1000 : 0;
+    this.previousTime = time;
+    this.controls.update(delta);
+    this.renderer.render(this.scene, this.camera);
+    this.elapsed += delta;
+    this.frames++;
+    if (this.elapsed >= 0.5) {
+      const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      this.stats.textContent = `FPS: ${(this.frames / this.elapsed).toFixed(1)} | Draw calls: ${this.renderer.info.render.calls} | ${size.x} × ${size.y} | DPR: ${this.renderer.getPixelRatio()}`;
+      this.frames = 0;
+      this.elapsed = 0;
+    }
+  }
+
+  dispose(): void {
+    this.renderer.setAnimationLoop(null);
+    this.observer.disconnect();
+    this.controls.dispose();
+    this.geometries.forEach(geometry => geometry.dispose());
+    this.materials.forEach(material => material.dispose());
+    this.textures.forEach(texture => texture.dispose());
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+  }
+}
