@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import { Navigation } from './navigation';
 
 describe('Navigation', () => {
-  function setup(ratio = 1, aspect = 1) {
-    const camera = new THREE.PerspectiveCamera(50, aspect, 0.1, 100);
+  function setup(ratio = 1, aspect = 1, fov = 50) {
+    const camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 100);
     camera.position.set(0, 5, 15);
     camera.lookAt(0, 1.25, 0);
     camera.updateProjectionMatrix();
@@ -18,12 +18,29 @@ describe('Navigation', () => {
     navigation.command({ type: 'focus', index: 0 });
     for (let i = 0; i < 100; i++) navigation.update(0.02);
     camera.updateMatrixWorld();
-    for (const x of [-ratio, ratio]) for (const y of [-1, 1]) {
-      const point = new THREE.Vector3(x, y + board.position.y, 0).project(camera);
-      expect(Math.abs(point.x)).toBeLessThanOrEqual(0.751);
-      expect(Math.abs(point.y)).toBeLessThanOrEqual(0.751);
-    }
+    const corners = [-ratio, ratio].flatMap(x => [-1, 1].map(y =>
+      new THREE.Vector3(x, y + board.position.y, 0).project(camera)));
+    const xs = corners.map(point => point.x), ys = corners.map(point => point.y);
+    expect((Math.max(...xs) - Math.min(...xs)) / 2).toBeLessThanOrEqual(0.701);
+    expect((Math.max(...ys) - Math.min(...ys)) / 2).toBeLessThanOrEqual(0.601);
     expect(camera.rotation.z).toBe(0);
+  });
+  it.each([0.68, 1.13, 2.29].flatMap(ratio => [
+    { ratio, aspect: 1280 / 800, fov: 54 },
+    { ratio, aspect: 390 / 844, fov: 70 },
+  ]))('fits representative ratio $ratio in the actual viewport', ({ ratio, aspect, fov }) => {
+    const { camera, board, navigation } = setup(ratio, aspect, fov);
+    navigation.command({ type: 'focus', index: 0 });
+    for (let i = 0; i < 100; i++) navigation.update(0.02);
+    camera.updateMatrixWorld();
+    const corners = [-ratio, ratio].flatMap(x => [-1, 1].map(y =>
+      new THREE.Vector3(x, y + board.position.y, 0).project(camera)));
+    const xs = corners.map(point => point.x), ys = corners.map(point => point.y);
+    const width = (Math.max(...xs) - Math.min(...xs)) / 2;
+    const height = (Math.max(...ys) - Math.min(...ys)) / 2;
+    expect(width).toBeLessThanOrEqual(0.701);
+    expect(height).toBeLessThanOrEqual(0.581);
+    expect(Math.max(width / 0.70, height / 0.58)).toBeCloseTo(1, 2);
   });
   it('responds to movement immediately, coasts after release and cancels focus', () => {
     const { camera, navigation } = setup();

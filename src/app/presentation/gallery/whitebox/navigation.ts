@@ -4,7 +4,7 @@ import { findPath, safeMove } from './pathfinding';
 // Step 2 の操作検証用。実機で触って調整する値。
 export const NAVIGATION = {
   speed: 2.8, acceleration: 14 / 3, damping: 10 / 3, lookSensitivity: 0.0022,
-  pitchLimit: 1.05, focusOccupancy: 0.58, focusDuration: 1.8,
+  pitchLimit: 1.05, focusHeight: 0.58, focusWidth: 0.70, focusDuration: 1.8,
   bounds: { minX: -18, maxX: 18, minY: 0.5, maxY: 20, minZ: -18, maxZ: 35 },
   dragThreshold: 5, tourDwell: 3,
 } as const;
@@ -103,11 +103,30 @@ export class Navigation {
     this.velocity.set(0, 0, 0);
     const geometry = board.geometry as THREE.PlaneGeometry;
     const { width, height } = geometry.parameters;
-    const halfVertical = THREE.MathUtils.degToRad(this.camera.fov / 2);
-    const distance = Math.max(height / (2 * Math.tan(halfVertical)), width / (2 * Math.tan(halfVertical) * this.camera.aspect)) / NAVIGATION.focusOccupancy;
     const normal = new THREE.Vector3(0, 0, 1).transformDirection(board.matrixWorld);
     const center = board.getWorldPosition(new THREE.Vector3());
-    const to = center.clone().addScaledVector(normal, distance);
+    const probe = this.camera.clone();
+    const corners = [-1, 1].flatMap(x => [-1, 1].map(y =>
+      board.localToWorld(new THREE.Vector3(x * width / 2, y * height / 2, 0)),
+    ));
+    const fits = (distance: number): boolean => {
+      probe.position.copy(center).addScaledVector(normal, distance);
+      probe.position.y = 1.6;
+      probe.lookAt(center);
+      probe.updateMatrixWorld();
+      const projected = corners.map(corner => corner.clone().project(probe));
+      const xs = projected.map(point => point.x);
+      const ys = projected.map(point => point.y);
+      return (Math.max(...xs) - Math.min(...xs)) / 2 <= NAVIGATION.focusWidth
+        && (Math.max(...ys) - Math.min(...ys)) / 2 <= NAVIGATION.focusHeight;
+    };
+    let low = 0.1;
+    let high = 100;
+    for (let i = 0; i < 30; i++) {
+      const mid = (low + high) / 2;
+      if (fits(mid)) high = mid; else low = mid;
+    }
+    const to = center.clone().addScaledVector(normal, high);
     to.y = 1.6;
     const direction = center.clone().sub(to).normalize();
     let targetYaw = Math.atan2(-direction.x, -direction.z);
