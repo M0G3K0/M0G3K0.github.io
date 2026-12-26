@@ -6,8 +6,8 @@ export type Quality = 'high' | 'standard' | 'low';
 
 // Step 4 検証用の暫定値。初期モードは既存の白箱を維持し、最終決定ではない。
 const MODES = {
-  light: { background: '#eeeeee', floor: '#dedede', particle: '#aab3be', fog: 0.008, ambient: 1.2, directional: 0.6, light: '#ffffff', reflection: 0.16, particles: 0.28 },
-  dark: { background: '#080d19', floor: '#101827', particle: '#c5d9f0', fog: 0.012, ambient: 0.38, directional: 0.35, light: '#b8cbed', reflection: 0.32, particles: 0.7 },
+  light: { background: '#eeeeee', floor: '#dedede', particle: '#aab3be', fog: 0.008, ambient: 1.2, directional: 0.6, light: '#ffffff', reflection: 0.5, particles: 0.28 },
+  dark: { background: '#080d19', floor: '#101827', particle: '#c5d9f0', fog: 0.012, ambient: 0.38, directional: 0.35, light: '#b8cbed', reflection: 0.5, particles: 0.7 },
 } as const;
 const COUNTS: Record<Quality, number> = { high: 900, standard: 450, low: 120 };
 
@@ -38,6 +38,16 @@ export class Environment {
     scene.fog = this.fog;
     this.floor.rotation.x = this.reflector.rotation.x = -Math.PI / 2;
     this.reflector.position.y = 0.001;
+    // Reflector の既定の overlay 合成は明るい床で反射が消えるため、床色と反射画像を混ぜる。
+    const reflectorMaterial = this.reflector.material as THREE.ShaderMaterial;
+    reflectorMaterial.fragmentShader = reflectorMaterial.fragmentShader.replace(
+      'blendOverlay( base.rgb, color )', 'mix( color, base.rgb, 0.7 )',
+    );
+    // 床の範囲だけに鏡像を描き、実際の板による深度遮蔽は維持する。
+    this.floorMaterial.stencilWrite = true;
+    this.floorMaterial.stencilRef = 1;
+    this.floorMaterial.stencilFunc = THREE.AlwaysStencilFunc;
+    this.floorMaterial.stencilZPass = THREE.ReplaceStencilOp;
     scene.add(this.floor, this.reflector, this.ambient, this.directional);
     this.directional.position.set(4, 8, 5);
     const values = new Float32Array(COUNTS.high * 3);
@@ -56,6 +66,9 @@ export class Environment {
     boards.forEach(board => {
       const source = board.material as THREE.MeshBasicMaterial;
       const material = new THREE.MeshBasicMaterial({ map: source.map, side: THREE.DoubleSide, transparent: true, opacity: MODES.light.reflection, depthWrite: false });
+      material.stencilWrite = true;
+      material.stencilRef = 1;
+      material.stencilFunc = THREE.EqualStencilFunc;
       const mirror = new THREE.Mesh(board.geometry, material);
       this.mirrorMaterials.push(material);
       this.mirrors.push(mirror);
@@ -69,6 +82,7 @@ export class Environment {
     this.quality = quality;
     this.reflector.visible = quality === 'high';
     this.floor.visible = quality !== 'high';
+    this.floorMaterial.depthWrite = quality !== 'standard';
     this.mirrored.visible = quality === 'standard';
     this.particles.geometry.setDrawRange(0, COUNTS[quality]);
   }
