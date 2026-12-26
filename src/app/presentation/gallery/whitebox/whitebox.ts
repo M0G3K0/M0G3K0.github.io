@@ -11,6 +11,12 @@ import { WhiteboxEngine } from './whitebox-engine';
         <div class="fallback"><p>この環境では WebGL2 を利用できません。</p><a routerLink="/">現行ギャラリーへ</a></div>
       } @else {
         <div #stats class="stats" aria-label="描画情報">描画を準備中…</div>
+        <div class="navigation" aria-label="操作検証">
+          <button type="button" (click)="command('previous')">前の作品</button>
+          <button type="button" (click)="command('next')">次の作品</button>
+          <button type="button" (click)="command('release')">フォーカス解除</button>
+          <span>WASD: 移動 / Q・E: 上下 / ドラッグ: 見回し</span>
+        </div>
         <a class="back" routerLink="/">現行ギャラリーへ</a>
       }
     </main>
@@ -20,6 +26,8 @@ import { WhiteboxEngine } from './whitebox-engine';
     .whitebox :where(canvas) { display: block; width: 100%; height: 100%; touch-action: none; }
     .stats, .back, .fallback { position: absolute; z-index: 1; color: #222; background: rgba(255,255,255,.9); padding: 8px; font: 12px/1.5 sans-serif; }
     .stats { top: 8px; left: 8px; pointer-events: none; }
+    .navigation { position: absolute; z-index: 1; right: 8px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; max-width: 65%; }
+    .navigation span { background: rgba(255,255,255,.9); font: 12px sans-serif; padding: 5px; }
     .back { bottom: 8px; left: 8px; }
     .fallback { inset: 0; display: grid; place-content: center; text-align: center; font-size: 16px; }
   `,
@@ -40,6 +48,8 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     }
     this.engine = new WhiteboxEngine(this.container.nativeElement, this.stats!.nativeElement, context, canvas);
   }
+
+  command(type: 'next' | 'previous' | 'release'): void { this.engine?.command({ type }); }
 
   ngOnDestroy(): void { this.engine?.dispose(); }
 }

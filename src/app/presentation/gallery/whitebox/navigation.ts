@@ -1,0 +1,141 @@
+import * as THREE from 'three';
+
+// Step 2 の操作検証用。実機で触って調整する値。
+export const NAVIGATION = {
+  speed: 5, acceleration: 12, damping: 3, lookSensitivity: 0.003,
+  pitchLimit: 1.25, focusOccupancy: 0.75, focusDuration: 1.2,
+  bounds: { minX: -18, maxX: 18, minY: 0.5, maxY: 20, minZ: -18, maxZ: 35 },
+  dragThreshold: 5,
+} as const;
+
+export type Command =
+  | { type: 'move'; x: number; y: number; z: number }
+  | { type: 'look'; x: number; y: number }
+  | { type: 'focus'; index: number }
+  | { type: 'next' | 'previous' | 'release' };
+
+export class Navigation {
+  private readonly velocity = new THREE.Vector3();
+  private readonly movement = new THREE.Vector3();
+  private yaw = 0;
+  private pitch = 0;
+  private selected = -1;
+  private transition?: { from: THREE.Vector3; to: THREE.Vector3; yaw: number; pitch: number; elapsed: number };
+  private focused = false;
+
+  constructor(private readonly camera: THREE.PerspectiveCamera, private readonly boards: THREE.Mesh[]) {
+    const direction = new THREE.Vector3();
+    camera.getWorldDirection(direction);
+    this.yaw = Math.atan2(-direction.x, -direction.z);
+    this.pitch = Math.asin(direction.y);
+  }
+
+  command(command: Command): void {
+    switch (command.type) {
+      case 'move':
+        this.movement.set(command.x, command.y, command.z).clampLength(0, 1);
+        if (this.movement.lengthSq()) { this.transition = undefined; this.focused = false; }
+        break;
+      case 'look':
+        this.transition = undefined;
+        this.yaw -= command.x * NAVIGATION.lookSensitivity;
+        this.pitch = THREE.MathUtils.clamp(this.pitch - command.y * NAVIGATION.lookSensitivity, -NAVIGATION.pitchLimit, NAVIGATION.pitchLimit);
+        break;
+      case 'focus': this.focus(command.index); break;
+      case 'next': this.focus((this.selected + 1 + this.boards.length) % this.boards.length); break;
+      case 'previous': this.focus((this.selected < 0 ? 0 : this.selected - 1 + this.boards.length) % this.boards.length); break;
+      case 'release': this.transition = undefined; this.focused = false; break;
+    }
+  }
+
+  private focus(index: number): void {
+    const board = this.boards[index];
+    if (!board) return;
+    this.selected = index;
+    this.focused = true;
+    this.velocity.set(0, 0, 0);
+    const geometry = board.geometry as THREE.PlaneGeometry;
+    const { width, height } = geometry.parameters;
+    const halfVertical = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    const distance = Math.max(height / (2 * Math.tan(halfVertical)), width / (2 * Math.tan(halfVertical) * this.camera.aspect)) / NAVIGATION.focusOccupancy;
+    const normal = new THREE.Vector3(0, 0, 1).transformDirection(board.matrixWorld);
+    const center = board.getWorldPosition(new THREE.Vector3());
+    const to = center.clone().addScaledVector(normal, distance);
+    const direction = center.clone().sub(to).normalize();
+    let targetYaw = Math.atan2(-direction.x, -direction.z);
+    targetYaw = this.yaw + THREE.MathUtils.euclideanModulo(targetYaw - this.yaw + Math.PI, 2 * Math.PI) - Math.PI;
+    this.transition = { from: this.camera.position.clone(), to, yaw: targetYaw, pitch: Math.asin(direction.y), elapsed: 0 };
+  }
+
+  update(delta: number): void {
+    const dt = Math.min(delta, 0.05);
+    if (this.transition) {
+      const t = this.transition;
+      const previous = Math.min(t.elapsed / NAVIGATION.focusDuration, 1);
+      t.elapsed += dt;
+      const progress = Math.min(t.elapsed / NAVIGATION.focusDuration, 1);
+      const ease = (x: number) => x * x * (3 - 2 * x);
+      const fraction = previous === 1 ? 1 : (ease(progress) - ease(previous)) / (1 - ease(previous));
+      this.camera.position.lerp(t.to, fraction);
+      this.yaw += (t.yaw - this.yaw) * fraction;
+      this.pitch += (t.pitch - this.pitch) * fraction;
+      if (progress === 1) this.transition = undefined;
+    } else if (!this.focused) {
+      const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      const desired = right.multiplyScalar(this.movement.x).addScaledVector(forward, this.movement.z).add(new THREE.Vector3(0, this.movement.y, 0)).multiplyScalar(NAVIGATION.speed);
+      if (this.movement.lengthSq()) {
+        this.velocity.add(desired.sub(this.velocity).clampLength(0, NAVIGATION.acceleration * dt));
+      } else {
+        this.velocity.multiplyScalar(Math.exp(-NAVIGATION.damping * dt));
+      }
+      this.camera.position.addScaledVector(this.velocity, dt);
+      const b = NAVIGATION.bounds;
+      this.camera.position.clamp(new THREE.Vector3(b.minX, b.minY, b.minZ), new THREE.Vector3(b.maxX, b.maxY, b.maxZ));
+    }
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
+  }
+}
+
+export class NavigationInput {
+  private readonly keys = new Set<string>();
+  private pointer?: { id: number; x: number; y: number; startX: number; startY: number; dragged: boolean };
+  private readonly abort = new AbortController();
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly send: (command: Command) => void, private readonly pick: (x: number, y: number) => void) {
+    const options = { signal: this.abort.signal };
+    window.addEventListener('keydown', e => {
+      if (e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|BUTTON|A|SELECT)$/.test(e.target.tagName)) return;
+      if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','Space','ShiftLeft','ShiftRight'].includes(e.code)) {
+        e.preventDefault(); this.keys.add(e.code); this.move();
+      }
+    }, options);
+    window.addEventListener('keyup', e => { this.keys.delete(e.code); this.move(); }, options);
+    window.addEventListener('blur', () => { this.keys.clear(); this.move(); this.pointer = undefined; }, options);
+    canvas.addEventListener('pointerdown', e => {
+      if (this.pointer || e.button !== 0) return;
+      this.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, dragged: false };
+      canvas.setPointerCapture(e.pointerId);
+    }, options);
+    canvas.addEventListener('pointermove', e => {
+      const p = this.pointer;
+      if (!p || p.id !== e.pointerId) return;
+      if (!p.dragged && Math.hypot(e.clientX - p.startX, e.clientY - p.startY) >= NAVIGATION.dragThreshold) p.dragged = true;
+      if (p.dragged) this.send({ type: 'look', x: e.clientX - p.x, y: e.clientY - p.y });
+      p.x = e.clientX; p.y = e.clientY;
+    }, options);
+    canvas.addEventListener('pointerup', e => {
+      const p = this.pointer;
+      if (!p || p.id !== e.pointerId) return;
+      this.pointer = undefined;
+      if (!p.dragged) this.pick(e.clientX, e.clientY);
+    }, options);
+    canvas.addEventListener('pointercancel', () => { this.pointer = undefined; }, options);
+    canvas.addEventListener('lostpointercapture', () => { this.pointer = undefined; }, options);
+  }
+  private move(): void {
+    const has = (key: string) => Number(this.keys.has(key));
+    this.send({ type: 'move', x: has('KeyD') - has('KeyA'), y: Number(this.keys.has('KeyE') || this.keys.has('Space')) - Number(this.keys.has('KeyQ') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')), z: has('KeyW') - has('KeyS') });
+  }
+  dispose(): void { this.abort.abort(); }
+}
