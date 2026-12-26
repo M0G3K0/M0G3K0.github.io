@@ -30,6 +30,15 @@ export class Navigation {
     this.pitch = Math.asin(direction.y);
   }
 
+  reset(position: THREE.Vector3, target: THREE.Vector3): void {
+    this.transition = undefined; this.focused = false; this.selected = -1;
+    this.velocity.set(0, 0, 0); this.movement.set(0, 0, 0);
+    this.camera.position.copy(position);
+    const direction = target.clone().sub(position).normalize();
+    this.yaw = Math.atan2(-direction.x, -direction.z); this.pitch = Math.asin(direction.y);
+    this.camera.rotation.order = 'YXZ'; this.camera.rotation.set(this.pitch, this.yaw, 0);
+  }
+
   command(command: Command): void {
     switch (command.type) {
       case 'move':
@@ -90,8 +99,7 @@ export class Navigation {
         this.velocity.multiplyScalar(Math.exp(-NAVIGATION.damping * dt));
       }
       this.camera.position.addScaledVector(this.velocity, dt);
-      const b = NAVIGATION.bounds;
-      this.camera.position.clamp(new THREE.Vector3(b.minX, b.minY, b.minZ), new THREE.Vector3(b.maxX, b.maxY, b.maxZ));
+      // 配置範囲は案や作品数で変わるため、固定境界でカメラを引き戻さない。
     }
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.set(this.pitch, this.yaw, 0);

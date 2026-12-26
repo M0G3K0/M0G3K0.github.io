@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LAYOUTS, LAYOUT_SETTINGS, LayoutName } from './layouts';
 import { Command, Navigation, NavigationInput } from './navigation';
 
 // Step 1 の検証用寸法。最終的な作品配置や作品データとは独立させる。
@@ -34,6 +35,8 @@ export class WhiteboxEngine {
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(container);
     this.resize();
+    this.setLayout('rows');
+    this.resetView();
     this.renderer.setAnimationLoop((time) => this.render(time));
   }
 
@@ -68,17 +71,40 @@ export class WhiteboxEngine {
       ctx.fillText(String(index + 1).padStart(2, '0'), label.width / 2, label.height / 2);
       const texture = new THREE.CanvasTexture(label);
       texture.colorSpace = THREE.SRGBColorSpace;
-      const material = new THREE.MeshBasicMaterial({ map: texture });
+      const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
       const board = new THREE.Mesh(geometry, material);
-      const row = Math.floor(index / 5);
-      const column = index % 5;
-      board.position.set((column - (row === 2 ? 1 : 2)) * 5, 1.25, -row * 5);
       this.scene.add(board);
       this.boards.push(board);
       this.geometries.push(geometry);
       this.materials.push(material);
       this.textures.push(texture);
     });
+  }
+
+  setLayout(name: LayoutName): void {
+    const sizes = RATIOS.map(ratio => ({ width: 2 * ratio, height: 2 }));
+    const placements = LAYOUTS[name].place(sizes, LAYOUT_SETTINGS.gap);
+    placements.forEach((placement, i) => {
+      this.boards[i].position.set(placement.x, placement.y, placement.z);
+      this.boards[i].rotation.set(0, placement.yaw, 0);
+    });
+    this.scene.updateMatrixWorld(true);
+    // 移動中のフォーカス先が古い配置に残らないよう解除する。
+    this.navigation.command({ type: 'release' });
+  }
+
+  resetView(): void {
+    const bounds = new THREE.Box3();
+    this.boards.forEach(board => bounds.expandByObject(board));
+    const center = bounds.getCenter(new THREE.Vector3());
+    const radius = Math.max(bounds.getBoundingSphere(new THREE.Sphere()).radius, 1);
+    const halfVertical = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    const halfHorizontal = Math.atan(Math.tan(halfVertical) * this.camera.aspect);
+    const distance = radius / Math.sin(Math.min(halfVertical, halfHorizontal)) * 1.15;
+    const position = center.clone().add(new THREE.Vector3(0, 0.55, 1).normalize().multiplyScalar(distance));
+    this.camera.far = Math.max(100, distance + radius * 2);
+    this.camera.updateProjectionMatrix();
+    this.navigation.reset(position, center);
   }
 
   command(command: Command): void { this.navigation.command(command); }
