@@ -41,6 +41,22 @@ describe('curve layout', () => {
       expect(layout.every(p => Object.values(p).every(Number.isFinite))).toBe(true);
     }
   });
+  it('keeps boards separated for each filter', () => {
+    for (const filter of ['all', 'illust', 'movie'] as const) {
+      const selected = sizes.filter((_, i) => filter === 'all' || WORKS[i].type === filter);
+      const placements = winding(selected, 1.5);
+      for (let i = 0; i < placements.length; i++) for (let j = i + 1; j < placements.length; j++) {
+        const a = placements[i], b = placements[j];
+        const a0 = { x: a.x - Math.cos(a.yaw) * selected[i].width / 2, z: a.z + Math.sin(a.yaw) * selected[i].width / 2 };
+        const a1 = { x: a.x + Math.cos(a.yaw) * selected[i].width / 2, z: a.z - Math.sin(a.yaw) * selected[i].width / 2 };
+        const b0 = { x: b.x - Math.cos(b.yaw) * selected[j].width / 2, z: b.z + Math.sin(b.yaw) * selected[j].width / 2 };
+        const b1 = { x: b.x + Math.cos(b.yaw) * selected[j].width / 2, z: b.z - Math.sin(b.yaw) * selected[j].width / 2 };
+        const cross = (p: typeof a0, q: typeof a0, r: typeof a0) => (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x);
+        const intersects = cross(a0,a1,b0) * cross(a0,a1,b1) <= 0 && cross(b0,b1,a0) * cross(b0,b1,a1) <= 0;
+        expect(intersects, `boards ${i} and ${j} intersect (${filter})`).toBe(false);
+      }
+    }
+  });
   it.each(['all', 'illust', 'movie'] as const)('can focus every %s work in the curve without losing the tour', filter => {
     const selected = sizes.filter((_, index) => filter === 'all' || WORKS[index].type === filter);
     const placements = winding(selected, 1.5);

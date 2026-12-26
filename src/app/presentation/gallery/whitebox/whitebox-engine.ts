@@ -154,7 +154,7 @@ export class WhiteboxEngine {
   resetView(): void {
     this.navigation.stopTour();
     if (!this.activeBoards.length) return;
-    const position = new THREE.Vector3(0, 1.6, 6);
+    const position = new THREE.Vector3(0, 1.6, this.camera.aspect < 0.8 ? 15 : 8);
     const target = new THREE.Vector3(0, 1.6, -8);
     this.navigation.reset(position, target);
   }
