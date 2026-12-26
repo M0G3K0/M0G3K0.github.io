@@ -154,9 +154,8 @@ export class WhiteboxEngine {
   resetView(): void {
     this.navigation.stopTour();
     if (!this.activeBoards.length) return;
-    const first = this.activeBoards[0];
     const position = new THREE.Vector3(0, 1.6, 6);
-    const target = first.position.clone();
+    const target = new THREE.Vector3(0, 1.6, -8);
     this.navigation.reset(position, target);
   }
 

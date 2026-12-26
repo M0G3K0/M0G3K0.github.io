@@ -5,7 +5,7 @@ export type Quality = 'high' | 'standard' | 'low';
 
 // Step 4 検証用の暫定値。初期モードは既存の白箱を維持し、最終決定ではない。
 const MODES = {
-  light: { background: '#e7eff2', floor: '#e1eaed', particle: '#aab3be', fog: 0.018, ambient: 1.2, directional: 0.6, light: '#ffffff', reflection: 0.5, particles: 0.28 },
+  light: { background: '#e7eff2', floor: '#e7eff2', particle: '#aab3be', fog: 0.025, ambient: 1.2, directional: 0.6, light: '#ffffff', reflection: 0.24, particles: 0.28 },
 } as const;
 const COUNTS: Record<Quality, number> = { high: 900, standard: 450, low: 120 };
 
