@@ -1,0 +1,430 @@
+/* 現行 css/style.css からの移植。削除した要素（ヘッダー、ナビ、ハンバーガー、
+   依頼、カルーセル、タブ、プロフィール）のスタイルは落としてある。 */
+
+:root {
+  --color-body: #141414; /* テキスト */
+  --color-primary: #b49a8b; /* プライマリー */
+  --color-bg: #f0eceb; /* 背景 */
+}
+
+* {
+  transition: 0.2s ease-in-out;
+}
+
+/* destyle.css が担っていた前提。CDN が読めない環境でも崩れないよう明示する */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  font-size: 62.5%;
+}
+
+body {
+  font-family:
+    YakuHanRP, 'Montserrat', 'Noto Sans JP', '游ゴシック', 'Yu Gothic',
+    'YuGothic', 'HiraKakuProN-W3', 'メイリオ', 'Meiryo', sans-serif;
+  font-size: 1.6rem;
+  letter-spacing: 0.05em;
+  background: var(--color-bg);
+  color: var(--color-body);
+  overflow-y: scroll;
+}
+
+a {
+  text-decoration: none;
+}
+
+ul,
+li {
+  padding-left: 0;
+  list-style: none;
+}
+
+img {
+  image-rendering: -webkit-optimize-contrast;
+  image-rendering: crisp-edges;
+}
+
+/* 全要素（固定ヘッダーがなくなったので上部余白は 120px → 60px に詰めた） */
+.wrapper-contents {
+  display: flex;
+  gap: 50px;
+  align-content: center;
+  align-items: center;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  height: auto;
+  justify-content: flex-start;
+  margin: 60px 100px 50px 100px;
+  padding: 0px;
+  min-height: calc(100vh - 218px);
+}
+
+@media screen and (max-width: 840px) {
+  .wrapper-contents {
+    margin: 60px 5px 50px 5px;
+    min-height: calc(100vh - 230px);
+  }
+}
+
+/* 文章スタイル */
+.sentence {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 20px;
+  height: auto;
+  justify-content: flex-start;
+}
+
+.block {
+  display: flex;
+  gap: 25px;
+  justify-content: center;
+  width: 90%;
+  max-width: 1100px;
+  flex-direction: column;
+  align-content: center;
+  align-items: flex-start;
+  margin: auto;
+}
+
+/* フォント */
+.title {
+  color: var(--color-primary);
+  font-weight: 700;
+  height: fit-content;
+  margin: 0px;
+  transition-duration: 160ms;
+  width: auto;
+  max-width: 100%;
+  text-align: left;
+  line-height: 1;
+}
+
+.text {
+  color: var(--color-body);
+  font-weight: 400;
+  height: auto;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+  margin: 0px 0px 0px 4px;
+  text-align: left;
+  width: 660px;
+  max-width: calc(100% - 4px);
+  justify-content: flex-start;
+}
+
+.name,
+.about {
+  color: var(--color-primary);
+  font-size: 32px;
+  font-weight: 700;
+  height: fit-content;
+  letter-spacing: 0.09em;
+  text-align: center;
+  width: auto;
+  max-width: 100%;
+  justify-content: center;
+  line-height: 1;
+}
+
+/* フォントサイズ レスポンシブ */
+@media screen and (min-width: 840px) {
+  .title {
+    font-size: 20px;
+  }
+
+  .text,
+  .about {
+    font-size: 14px;
+  }
+
+  .name {
+    font-size: 32px;
+  }
+
+  .caption {
+    font-size: 13px;
+  }
+
+  .tag {
+    font-size: 12px;
+  }
+}
+
+@media screen and (max-width: 840px) {
+  .title {
+    font-size: 16px;
+  }
+
+  .about {
+    font-size: 14px;
+  }
+
+  .text {
+    font-size: 12px;
+  }
+
+  .name {
+    font-size: 32px;
+  }
+
+  .caption,
+  .tag {
+    font-size: 10px;
+  }
+}
+
+/* ヒーロー（旧 TOP セクション＋プロフィールから移した一文と SNS リンク） */
+.hero {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  width: 100%;
+}
+
+.hero .title-container {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+img.icon {
+  width: 200px;
+  max-width: 100%;
+}
+
+.hero-sentence {
+  text-align: center;
+  margin: 0;
+  width: 100%;
+  max-width: 660px;
+}
+
+.SNS-link {
+  display: flex;
+  gap: 10px;
+}
+
+.SNS-link img {
+  width: 50px;
+}
+
+.SNS-link-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+}
+
+.SNS-link-text {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-body);
+  margin: 0;
+  width: fit-content;
+}
+
+/* フッター */
+footer .text {
+  margin: 0;
+  color: var(--color-primary);
+  font-weight: 700;
+  height: auto;
+  width: auto;
+  text-align: center;
+  max-width: 100%;
+  justify-content: center;
+}
+
+@media screen and (max-width: 840px) {
+  footer .text {
+    font-size: 10px;
+  }
+}
+
+footer .container {
+  align-items: center;
+  background: var(--color-body);
+  height: auto;
+  padding: 40px;
+  justify-content: center;
+  width: 100%;
+  max-width: 100%;
+}
+
+@media screen and (max-width: 840px) {
+  footer .container {
+    padding: 50px;
+  }
+}
+
+/***** works *****/
+
+.work-container {
+  position: relative;
+  width: 100%;
+  height: fit-content;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.work-container img {
+  width: 100%;
+  border-radius: 10px;
+  box-shadow: 2px 3px 5px 0px rgb(137 121 121 / 20%);
+}
+
+/* Muuri の絶対配置グリッドを CSS グリッドで置き換え */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  align-items: start;
+  gap: 20px 10px;
+  position: relative;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.grid .item {
+  display: block;
+  width: 100%;
+  height: fit-content;
+  z-index: 1;
+}
+
+.grid .item.filtered-out {
+  display: none;
+}
+
+@media screen and (max-width: 950px) {
+  .grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media screen and (max-width: 840px) {
+  .grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.youtube {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+
+.youtube lite-youtube {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+}
+
+/* FILTERS */
+
+.filters input[type='radio'] {
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  margin: -1px;
+}
+
+.filters {
+  text-align: center;
+  align-self: center;
+  width: 100%;
+}
+
+.filters * {
+  display: inline-block;
+}
+
+.filters label {
+  padding: 4px 20px;
+  border-radius: 9999px;
+  width: auto;
+  min-width: 60px;
+  cursor: pointer;
+  transition: all 0.1s;
+  text-align: center;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-primary);
+  border: 1px solid var(--color-primary);
+}
+
+.filters label::before {
+  content: '#';
+  font-size: 0.95em;
+  margin-right: 0.09em;
+}
+
+.filters input:checked + label {
+  background: var(--color-primary);
+  color: var(--color-bg);
+}
+
+.filters label:hover {
+  background: var(--color-primary);
+  color: var(--color-bg);
+}
+
+.tag {
+  height: fit-content;
+  margin: 0px;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 9999px;
+  min-width: 40px;
+  transition: all 0.1s;
+  text-align: center;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: var(--color-primary);
+}
+
+.tag::before {
+  content: '#';
+  font-size: 0.95em;
+  margin-right: 0.09em;
+}
+
+.caption-container {
+  letter-spacing: 0.02em;
+  margin-left: 10px;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.caption {
+  color: var(--color-body);
+  font-weight: 500;
+  height: auto;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  text-align: left;
+  max-width: 100%;
+  justify-content: flex-start;
+}
