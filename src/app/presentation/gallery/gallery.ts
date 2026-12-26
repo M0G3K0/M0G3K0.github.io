@@ -3,25 +3,20 @@ import {
   Component,
   ElementRef,
   OnDestroy,
-  inject,
   signal,
   viewChild,
 } from '@angular/core';
 import imagesLoaded from 'imagesloaded';
 import Masonry from 'masonry-layout';
-import { Gallery as GalleryService, ImageItem, type GalleryRef } from 'ng-gallery';
-import { Lightbox } from 'ng-gallery/lightbox';
 import { WORKS, type Work } from '../../domain/works/works';
+import { Lightbox, type LightboxItem } from '../lightbox/lightbox';
 import { WorkCard } from './work-card';
 
 export type WorkFilter = 'all' | Work['type'];
 
-/** ng-gallery 側でこのギャラリーを識別する ID */
-const LIGHTBOX_ID = 'works-lightbox';
-
 @Component({
   selector: 'app-gallery',
-  imports: [WorkCard],
+  imports: [WorkCard, Lightbox],
   templateUrl: './gallery.html',
   styleUrl: './gallery.css',
 })
@@ -30,9 +25,7 @@ export class Gallery implements AfterViewInit, OnDestroy {
   readonly filter = signal<WorkFilter>('all');
 
   private readonly grid = viewChild.required<ElementRef<HTMLElement>>('grid');
-  private readonly gallery = inject(GalleryService);
-  private readonly lightbox = inject(Lightbox);
-  private readonly galleryRef: GalleryRef;
+  private readonly lightbox = viewChild.required<Lightbox>('worksLightbox');
   private masonry?: Masonry;
   private gridImages?: NodeListOf<HTMLImageElement>;
   private readonly relayout = (): void => {
@@ -47,39 +40,23 @@ export class Gallery implements AfterViewInit, OnDestroy {
     event.preventDefault();
     const index = this.visibleImageLinks().indexOf(anchor);
     if (index < 0) return;
-    this.syncLightboxItems();
-    this.lightbox.open(index, LIGHTBOX_ID);
+    // 現在のフィルターで表示中のイラスト作品だけを対象に、
+    // クリックされたサムネイルから広がる形で開く
+    const items: LightboxItem[] = this.works
+      .filter((w) => w.type === 'illust' && this.isVisible(w))
+      .map((w) => ({ src: w.image!, alt: w.alt, caption: w.caption }));
+    const thumb = anchor.querySelector('img') ?? undefined;
+    this.lightbox().open(items, index, thumb);
   };
-
-  constructor() {
-    this.galleryRef = this.gallery.ref(LIGHTBOX_ID, { counter: true });
-    this.syncLightboxItems();
-  }
 
   setFilter(value: WorkFilter): void {
     this.filter.set(value);
-    this.syncLightboxItems();
     // 表示切替（filtered-out クラス）が DOM に反映されたあとで並べ直す
     requestAnimationFrame(this.relayout);
   }
 
   isVisible(work: Work): boolean {
     return this.filter() === 'all' || work.type === this.filter();
-  }
-
-  /** 現在のフィルターで表示中のイラスト作品だけをライトボックスの対象にする */
-  private syncLightboxItems(): void {
-    const items = this.works
-      .filter((w) => w.type === 'illust' && this.isVisible(w))
-      .map(
-        (w) =>
-          new ImageItem({
-            src: w.image,
-            thumb: w.image,
-            alt: w.alt,
-          }),
-      );
-    this.galleryRef.load(items);
   }
 
   /** DOM 上で表示中（filtered-out でない）イラスト作品へのリンク一覧 */

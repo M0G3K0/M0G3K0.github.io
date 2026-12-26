@@ -11,8 +11,6 @@
   "private": true,
   "packageManager": "npm@10.9.4",
   "dependencies": {
-    "@angular/animations": "^22.3.4",
-    "@angular/cdk": "^22.3.5",
     "@angular/common": "^22.3.0",
     "@angular/compiler": "^22.3.0",
     "@angular/core": "^22.3.0",
@@ -22,7 +20,6 @@
     "imagesloaded": "^5.0.0",
     "lite-youtube-embed": "^0.4.0",
     "masonry-layout": "^4.2.2",
-    "ng-gallery": "^12.0.0",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },

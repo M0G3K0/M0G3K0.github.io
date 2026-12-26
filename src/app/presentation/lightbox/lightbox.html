@@ -1,0 +1,70 @@
+@if (isOpen()) {
+  <div
+    class="lb-backdrop"
+    #backdrop
+    [class.lb-chromeoff]="!chromeVisible()"
+  >
+    <div
+      class="lb-stage"
+      #stage
+      (pointerdown)="onPointerDown($event)"
+      (pointermove)="onPointerMove($event)"
+      (mousemove)="onHoverMove()"
+      (pointerup)="onPointerUp($event)"
+      (pointercancel)="onPointerUp($event)"
+      (wheel)="onWheel($event)"
+      (click)="onStageClick($event)"
+    >
+      <div class="lb-track" #track>
+        @for (item of items(); track item.src) {
+          <div class="lb-slide">
+            <img [src]="item.src" [alt]="item.alt ?? ''" draggable="false" />
+          </div>
+        }
+      </div>
+    </div>
+
+    <div
+      class="lb-chrome lb-topbar"
+      [class.lb-chrome-hidden]="!chromeVisible()"
+    >
+      <span class="lb-counter">{{ index() + 1 }} / {{ items().length }}</span>
+      <button
+        type="button"
+        class="lb-btn lb-close"
+        aria-label="閉じる"
+        (click)="onCloseClick($event)"
+      >
+        ×
+      </button>
+    </div>
+
+    <button
+      type="button"
+      class="lb-btn lb-nav lb-prev"
+      [class.lb-chrome-hidden]="!chromeVisible()"
+      [disabled]="index() === 0"
+      aria-label="前の作品"
+      (click)="onNavClick($event, -1)"
+    >
+      ‹
+    </button>
+    <button
+      type="button"
+      class="lb-btn lb-nav lb-next"
+      [class.lb-chrome-hidden]="!chromeVisible()"
+      [disabled]="index() === items().length - 1"
+      aria-label="次の作品"
+      (click)="onNavClick($event, 1)"
+    >
+      ›
+    </button>
+
+    <div
+      class="lb-chrome lb-captionbar"
+      [class.lb-chrome-hidden]="!chromeVisible()"
+    >
+      <span class="lb-caption">{{ items()[index()].caption }}</span>
+    </div>
+  </div>
+}
