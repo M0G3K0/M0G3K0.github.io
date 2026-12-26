@@ -270,6 +270,12 @@ footer .container {
 
 /***** works *****/
 
+/* Masonry のアイテムは絶対配置で通常フローに幅を返さないため、
+   ホスト要素が内容幅まで縮まないよう全幅を明示する */
+app-gallery {
+  width: 100%;
+}
+
 .work-container {
   position: relative;
   width: 100%;
@@ -285,21 +291,23 @@ footer .container {
   box-shadow: 2px 3px 5px 0px rgb(137 121 121 / 20%);
 }
 
-/* Muuri の絶対配置グリッドを CSS グリッドで置き換え */
+/* Masonry（masonry-layout）で旧 Muuri のように隙間なく詰める配置。
+   列幅は旧 CSS グリッドと同じ（4列→950px以下3列→840px以下2列）、
+   横の余白は gutter 10px、縦の余白は各アイテムの margin-bottom 20px */
 .grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  align-items: start;
-  gap: 20px 10px;
   position: relative;
   width: 100%;
   margin: 0 auto;
 }
 
+.grid .grid-sizer,
+.grid .item {
+  width: calc((100% - 30px) / 4);
+}
+
 .grid .item {
   display: block;
-  width: 100%;
-  height: fit-content;
+  margin-bottom: 20px;
   z-index: 1;
 }
 
@@ -308,14 +316,16 @@ footer .container {
 }
 
 @media screen and (max-width: 950px) {
-  .grid {
-    grid-template-columns: repeat(3, 1fr);
+  .grid .grid-sizer,
+  .grid .item {
+    width: calc((100% - 20px) / 3);
   }
 }
 
 @media screen and (max-width: 840px) {
-  .grid {
-    grid-template-columns: repeat(2, 1fr);
+  .grid .grid-sizer,
+  .grid .item {
+    width: calc((100% - 10px) / 2);
   }
 }
 

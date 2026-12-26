@@ -6,6 +6,8 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import imagesLoaded from 'imagesloaded';
+import Masonry from 'masonry-layout';
 import PhotoSwipeLightbox from 'photoswipe/lightbox';
 import { WORKS, type Work } from '../works/works';
 import { WorkCard } from './work-card';
@@ -23,9 +25,16 @@ export class Gallery implements AfterViewInit, OnDestroy {
 
   private readonly grid = viewChild.required<ElementRef<HTMLElement>>('grid');
   private lightbox?: PhotoSwipeLightbox;
+  private masonry?: Masonry;
+  private gridImages?: NodeListOf<HTMLImageElement>;
+  private readonly relayout = (): void => {
+    this.masonry?.layout?.();
+  };
 
   setFilter(value: WorkFilter): void {
     this.filter.set(value);
+    // 表示切替（filtered-out クラス）が DOM に反映されたあとで並べ直す
+    requestAnimationFrame(this.relayout);
   }
 
   isVisible(work: Work): boolean {
@@ -52,9 +61,35 @@ export class Gallery implements AfterViewInit, OnDestroy {
         };
         img.src = el.href;
       });
+
+    // Masonry で旧 Muuri のように隙間なく詰める配置にする
+    const gridEl = this.grid().nativeElement;
+    this.masonry = new Masonry(gridEl, {
+      itemSelector: '.item',
+      columnWidth: '.grid-sizer',
+      gutter: 10,
+      percentPosition: true,
+    });
+
+    // 画像の高さが確定するたびに再レイアウトしてカードの重なりを防ぐ。
+    // loading="lazy" の画像は imagesLoaded のプロキシでは検知できない
+    // 場合があるため、実要素の load イベントでも再レイアウトする
+    this.gridImages = gridEl.querySelectorAll('img');
+    this.gridImages.forEach((img) => {
+      img.addEventListener('load', this.relayout);
+    });
+    const imgLoad = imagesLoaded(gridEl);
+    imgLoad.on('progress', this.relayout);
+    imgLoad.on('always', this.relayout);
   }
 
   ngOnDestroy(): void {
+    this.gridImages?.forEach((img) => {
+      img.removeEventListener('load', this.relayout);
+    });
+    this.gridImages = undefined;
+    this.masonry?.destroy?.();
+    this.masonry = undefined;
     this.lightbox?.destroy();
     this.lightbox = undefined;
   }
