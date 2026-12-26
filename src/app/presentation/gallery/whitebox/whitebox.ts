@@ -1,5 +1,6 @@
 import { AfterViewInit, Component, ElementRef, OnDestroy, signal, ViewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { LAYOUTS, LayoutName } from './layouts';
 import { WhiteboxEngine } from './whitebox-engine';
 
 @Component({
@@ -12,6 +13,8 @@ import { WhiteboxEngine } from './whitebox-engine';
       } @else {
         <div #stats class="stats" aria-label="描画情報">描画を準備中…</div>
         <div class="navigation" aria-label="操作検証">
+          <label>配置 <select #layout (change)="setLayout(layout.value)">@for (option of layouts; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+          <button type="button" (click)="resetView()">全体を見る</button>
           <button type="button" (click)="command('previous')">前の作品</button>
           <button type="button" (click)="command('next')">次の作品</button>
           <button type="button" (click)="command('release')">フォーカス解除</button>
@@ -36,6 +39,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   @ViewChild('container', { static: true }) private container!: ElementRef<HTMLElement>;
   @ViewChild('stats') private stats?: ElementRef<HTMLElement>;
   readonly unsupported = signal(false);
+  readonly layouts = (Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }));
   private engine?: WhiteboxEngine;
 
   ngAfterViewInit(): void {
@@ -48,6 +52,9 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     }
     this.engine = new WhiteboxEngine(this.container.nativeElement, this.stats!.nativeElement, context, canvas);
   }
+
+  setLayout(value: string): void { if (value in LAYOUTS) this.engine?.setLayout(value as LayoutName); }
+  resetView(): void { this.engine?.resetView(); }
 
   command(type: 'next' | 'previous' | 'release'): void { this.engine?.command({ type }); }
 
