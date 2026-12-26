@@ -1,0 +1,234 @@
+// Geometric diagnostic: visibility threshold is a provisional 15% residual contrast.
+// Use: node scripts/check-focus-visibility.mjs --diagnose [variant] [output.json]
+// This samples surfaces and does not replace a rendered or real-device check.
+import * as T from 'three';
+import { WORKS } from '../src/app/domain/works/works.ts';
+import { ILLUST_RATIOS } from '../src/app/presentation/gallery/whitebox/board-sizes.ts';
+import { winding } from '../src/app/presentation/gallery/whitebox/layouts.ts';
+import { focusPosition } from '../src/app/presentation/gallery/whitebox/focus-position.ts';
+import fs from 'fs';
+let n = 0;
+const sizes = WORKS.map((w) => ({
+  id: w.image ?? w.youtubeId,
+  width: 2 * (w.type === 'movie' ? 16 / 9 : ILLUST_RATIOS[n++]),
+  height: 2,
+}));
+const offset = process.argv[2] === '--diagnose' ? 1 : 0;
+const variant = process.argv[2 + offset] || 'baseline';
+let height =
+  variant === 'height48'
+    ? 0.48
+    : variant === 'height50'
+      ? 0.5
+      : variant === 'height52'
+        ? 0.52
+        : 0.58;
+const fog = variant === 'fog' ? 0.0125 : 0.025;
+let placements = winding(sizes, 1.5);
+if (variant.startsWith('arc')) {
+  const original = placements.map((p) => ({ ...p }));
+  for (let group = 0; group < original.length; group += 3) {
+    const first = original[group],
+      radius = Number(variant.slice(3)) || 8,
+      normal = new T.Vector2(Math.sin(first.yaw), Math.cos(first.yaw));
+    const center = new T.Vector2(first.x, first.z).addScaledVector(normal, radius);
+    let rotation = 0;
+    for (let k = 0; k < Math.min(3, original.length - group); k++) {
+      if (k)
+        rotation += (sizes[group + k - 1].width / 2 + sizes[group + k].width / 2 + 1.5) / radius;
+      const theta = (Math.floor(group / 3) % 2 ? -1 : 1) * rotation;
+      const radial = new T.Vector2(first.x - center.x, first.z - center.y).rotateAround(
+        new T.Vector2(),
+        theta,
+      );
+      const x = center.x + radial.x,
+        z = center.y + radial.y;
+      placements[group + k] = {
+        ...original[group + k],
+        x,
+        z,
+        yaw: Math.atan2(center.x - x, center.y - z),
+      };
+    }
+  }
+}
+let boards = placements.map((p, i) => {
+  let b = new T.Mesh(
+    new T.PlaneGeometry(sizes[i].width, 2),
+    new T.MeshBasicMaterial({ side: T.DoubleSide }),
+  );
+  b.position.set(p.x, p.y, p.z);
+  b.rotation.y = p.yaw;
+  b.updateMatrixWorld(true);
+  return b;
+});
+let output = [];
+for (const [name, aspect, fov] of [
+  ['PC', 1280 / 599, 54],
+  ['スマホ', 390 / 844, 70],
+])
+  for (let i = 0; i < boards.length; i++) {
+    let cam = new T.PerspectiveCamera(fov, aspect, 0.1, 800);
+    cam.updateProjectionMatrix();
+    let b = boards[i];
+    cam.position.copy(focusPosition(cam, b, height, 0.7));
+    if (variant === 'angleplus' || variant === 'angleminus') {
+      let offset = cam.position.clone().sub(b.position);
+      offset.applyAxisAngle(
+        new T.Vector3(0, 1, 0),
+        ((variant === 'angleplus' ? 1 : -1) * Math.PI) / 18,
+      );
+      const direction = new T.Vector3(offset.x, 0, offset.z).normalize();
+      let low = 0.1,
+        high = 100;
+      for (let step = 0; step < 30; step++) {
+        const distance = (low + high) / 2;
+        cam.position.copy(b.position).addScaledVector(direction, distance);
+        cam.position.y = 1.6;
+        cam.lookAt(b.position);
+        cam.updateMatrixWorld();
+        const points = [-1, 1].flatMap((x) =>
+          [-1, 1].map((y) =>
+            b.localToWorld(new T.Vector3((x * sizes[i].width) / 2, y, 0)).project(cam),
+          ),
+        );
+        const xs = points.map((p) => p.x),
+          ys = points.map((p) => p.y);
+        if (
+          (Math.max(...xs) - Math.min(...xs)) / 2 <= 0.7 &&
+          (Math.max(...ys) - Math.min(...ys)) / 2 <= height
+        )
+          high = distance;
+        else low = distance;
+      }
+      cam.position.copy(b.position).addScaledVector(direction, high);
+      cam.position.y = 1.6;
+    }
+    cam.lookAt(b.position);
+    cam.updateMatrixWorld();
+    let corners = [-1, 1].flatMap((x) =>
+      [-1, 1].map((y) =>
+        b.localToWorld(new T.Vector3((x * sizes[i].width) / 2, y, 0)).project(cam),
+      ),
+    );
+    let xl = Math.min(...corners.map((x) => x.x)),
+      xr = Math.max(...corners.map((x) => x.x));
+    let others = [];
+    for (let j = 0; j < boards.length; j++) {
+      if (j === i) continue;
+      let o = boards[j],
+        dir = o.position.clone().sub(cam.position),
+        d = dir.length(),
+        local = o.position.clone().applyMatrix4(cam.matrixWorldInverse);
+      let angle = (Math.atan2(local.x, -local.z) * 180) / Math.PI;
+      let norm = new T.Vector3(0, 0, 1).transformDirection(o.matrixWorld);
+      let front = cam.position.clone().sub(o.position).dot(norm) > 0;
+      let inframe = 0,
+        outside = 0,
+        occluded = 0,
+        fogged = 0,
+        good = 0,
+        left = 0,
+        right = 0;
+      let trans = Math.exp(-Math.pow(fog * Math.max(0, -local.z), 2));
+      for (let x = -2; x <= 2; x++)
+        for (let y = -2; y <= 2; y++) {
+          let v = o.localToWorld(new T.Vector3((x * sizes[j].width) / 5, (y * 2) / 5, 0)),
+            q = v.clone().project(cam);
+          if (q.z > 1 || Math.abs(q.x) > 1 || Math.abs(q.y) > 1) {
+            outside++;
+            continue;
+          }
+          inframe++;
+          if (q.x >= xl && q.x <= xr) {
+            occluded++;
+            continue;
+          }
+          let ray = new T.Raycaster(
+            cam.position,
+            v.clone().sub(cam.position).normalize(),
+            0,
+            v.distanceTo(cam.position) + 0.001,
+          );
+          if (ray.intersectObjects(boards, false)[0]?.object !== o) {
+            occluded++;
+            continue;
+          }
+          if (trans < 0.15) {
+            fogged++;
+            continue;
+          }
+          if (!front) continue;
+          good++;
+          if (q.x < xl) left++;
+          if (q.x > xr) right++;
+        }
+      let cause = good
+        ? 'visible'
+        : !inframe
+          ? 'angle'
+          : !front
+            ? 'back'
+            : occluded === inframe
+              ? 'occluded'
+              : fogged
+                ? 'fog'
+                : 'occluded';
+      others.push({
+        id: j + 1,
+        cause,
+        angle: +angle.toFixed(1),
+        distance: +d.toFixed(1),
+        trans: +trans.toFixed(3),
+        inframe,
+        occluded,
+        front,
+        left,
+        right,
+      });
+    }
+    let ids = i === 0 ? [1, 2] : i === boards.length - 1 ? [i - 2, i - 1] : [i - 1, i + 1];
+    let neighbors = ids.map((id) => others.find((x) => x.id === id + 1));
+    let L = others.filter((o) => o.left),
+      R = others.filter((o) => o.right);
+    output.push({
+      screen: name,
+      index: i + 1,
+      widthFraction:
+        (Math.max(...corners.map((p) => p.x)) - Math.min(...corners.map((p) => p.x))) / 2,
+      heightFraction:
+        (Math.max(...corners.map((p) => p.y)) - Math.min(...corners.map((p) => p.y))) / 2,
+      neighbors,
+      anySides: !!L.length && !!R.length,
+      seqVisible: neighbors.every((o) => o.cause === 'visible'),
+      seqSides: !!(
+        (neighbors[0].left && neighbors[1].right) ||
+        (neighbors[0].right && neighbors[1].left)
+      ),
+      left: L.map((x) => x.id),
+      right: R.map((x) => x.id),
+    });
+  }
+if (process.argv[3 + offset])
+  fs.writeFileSync(
+    process.argv[3 + offset],
+    JSON.stringify({ variant, fog, height, placements, output }, null, 2),
+  );
+console.log(
+  variant,
+  'anySides',
+  output.filter((x) => x.anySides).length,
+  'sequential',
+  output.filter((x) => x.seqVisible).length,
+  'sequentialBothSides',
+  output.filter((x) => x.seqSides).length,
+);
+console.log(
+  JSON.stringify(
+    output.map((x) => [
+      x.screen,
+      x.index,
+      ...x.neighbors.map((n) => `${n.id}:${n.cause}:${n.angle}°/${n.distance}m`),
+    ]),
+  ),
+);

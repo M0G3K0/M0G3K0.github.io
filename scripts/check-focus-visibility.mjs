@@ -1,3 +1,8 @@
+if (process.argv[2] === '--diagnose') {
+  await import('./diagnose-focus.mjs');
+  process.exit(process.exitCode ?? 0);
+}
+
 // Run with Node 22.18+: node scripts/check-focus-visibility.mjs
 // Necessary condition only: sampled, front-facing board points must be visible on
 // both sides. This does not assess fog appearance, cropped edges, navigation
