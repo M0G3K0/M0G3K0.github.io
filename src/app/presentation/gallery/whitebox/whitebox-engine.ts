@@ -26,6 +26,8 @@ export class WhiteboxEngine {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly textures: THREE.Texture[] = [];
+  private mapCanvas?: HTMLCanvasElement;
+  private mapDark = false;
   private previousTime = 0;
   private elapsed = 0;
   private frames = 0;
@@ -83,9 +85,18 @@ export class WhiteboxEngine {
     });
   }
 
-  setMode(mode: EnvironmentMode): void { this.environment.setMode(mode); }
+  setMode(mode: EnvironmentMode): void { this.mapDark = mode === 'dark'; this.environment.setMode(mode); }
   setQuality(quality: Quality): void { this.environment.setQuality(quality); }
 
+  setMap(canvas: HTMLCanvasElement): void { this.mapCanvas = canvas; }
+  setSelectionListener(listener: (position: number, total: number, title: string) => void): void {
+    this.navigation.setSelectionListener(index => {
+      const board = this.activeBoards[index];
+      const workIndex = board ? this.boards.indexOf(board) : -1;
+      listener(index + 1, this.activeBoards.length, workIndex >= 0 ? WORKS[workIndex].caption : '');
+    });
+    listener(0, this.activeBoards.length, '');
+  }
   setTourListener(listener: (active: boolean) => void): void { this.navigation.setTourListener(listener); }
   startTour(): void { this.navigation.startTour(); }
   stopTour(): void { this.navigation.stopTour(); }
@@ -156,6 +167,7 @@ export class WhiteboxEngine {
     this.navigation.update(delta);
     this.environment.update(delta, this.boards);
     this.renderer.render(this.scene, this.camera);
+    this.drawMap();
     this.elapsed += delta;
     this.frames++;
     if (this.elapsed >= 0.5) {
@@ -164,6 +176,25 @@ export class WhiteboxEngine {
       this.frames = 0;
       this.elapsed = 0;
     }
+  }
+
+  private drawMap(): void {
+    const canvas = this.mapCanvas;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const points = this.activeBoards.map(board => board.position);
+    const all = [...points, this.camera.position];
+    const minX = Math.min(...all.map(p => p.x)), maxX = Math.max(...all.map(p => p.x));
+    const minZ = Math.min(...all.map(p => p.z)), maxZ = Math.max(...all.map(p => p.z));
+    const scale = (canvas.width - 14) / Math.max(maxX - minX, maxZ - minZ, 1);
+    const x = (v: number) => canvas.width / 2 + (v - (minX + maxX) / 2) * scale;
+    const y = (v: number) => canvas.height / 2 + (v - (minZ + maxZ) / 2) * scale;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = ctx.fillStyle = this.mapDark ? '#f4f4f4' : '#222222';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, canvas.width - 1, canvas.height - 1);
+    points.forEach(p => { ctx.beginPath(); ctx.arc(x(p.x), y(p.z), 2, 0, Math.PI * 2); ctx.fill(); });
+    ctx.beginPath(); ctx.arc(x(this.camera.position.x), y(this.camera.position.z), 4, 0, Math.PI * 2); ctx.stroke();
   }
 
   dispose(): void {
