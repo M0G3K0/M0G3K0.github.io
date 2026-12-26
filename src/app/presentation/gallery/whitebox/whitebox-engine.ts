@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Command, Navigation, NavigationInput } from './navigation';
 
 // Step 1 の検証用寸法。最終的な作品配置や作品データとは独立させる。
 const RATIOS = [1.44, 1.13, 1.06, 2.29, 1.44, 1.43, 1.06, 0.68, 0.71, 0.94, 16 / 9, 16 / 9, 16 / 9];
@@ -8,7 +8,9 @@ export class WhiteboxEngine {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly controls: OrbitControls;
+  private readonly navigation: Navigation;
+  private readonly input: NavigationInput;
+  private readonly boards: THREE.Mesh[] = [];
   private readonly observer: ResizeObserver;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -22,11 +24,11 @@ export class WhiteboxEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.scene.background = new THREE.Color('#eeeeee');
     this.camera.position.set(0, 16, 25);
-    this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.target.set(0, 1, -5);
-    this.controls.enableDamping = true;
-    this.controls.update();
+    this.camera.lookAt(0, 1, -5);
     this.makeScene();
+    this.scene.updateMatrixWorld(true);
+    this.navigation = new Navigation(this.camera, this.boards);
+    this.input = new NavigationInput(canvas, command => this.command(command), (x, y) => this.pick(x, y));
     Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none' });
     this.container.appendChild(canvas);
     this.observer = new ResizeObserver(() => this.resize());
@@ -72,10 +74,21 @@ export class WhiteboxEngine {
       const column = index % 5;
       board.position.set((column - (row === 2 ? 1 : 2)) * 5, 1.25, -row * 5);
       this.scene.add(board);
+      this.boards.push(board);
       this.geometries.push(geometry);
       this.materials.push(material);
       this.textures.push(texture);
     });
+  }
+
+  command(command: Command): void { this.navigation.command(command); }
+
+  private pick(x: number, y: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1), this.camera);
+    const hit = raycaster.intersectObjects(this.boards)[0];
+    if (hit) this.command({ type: 'focus', index: this.boards.indexOf(hit.object as THREE.Mesh) });
   }
 
   private resize(): void {
@@ -92,7 +105,7 @@ export class WhiteboxEngine {
   private render(time: number): void {
     const delta = this.previousTime ? (time - this.previousTime) / 1000 : 0;
     this.previousTime = time;
-    this.controls.update(delta);
+    this.navigation.update(delta);
     this.renderer.render(this.scene, this.camera);
     this.elapsed += delta;
     this.frames++;
@@ -107,7 +120,7 @@ export class WhiteboxEngine {
   dispose(): void {
     this.renderer.setAnimationLoop(null);
     this.observer.disconnect();
-    this.controls.dispose();
+    this.input.dispose();
     this.geometries.forEach(geometry => geometry.dispose());
     this.materials.forEach(material => material.dispose());
     this.textures.forEach(texture => texture.dispose());

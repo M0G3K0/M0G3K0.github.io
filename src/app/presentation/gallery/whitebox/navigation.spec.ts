@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { Navigation } from './navigation';
+
+describe('Navigation', () => {
+  function setup(ratio = 1, aspect = 1) {
+    const camera = new THREE.PerspectiveCamera(50, aspect, 0.1, 100);
+    camera.position.set(0, 5, 15);
+    camera.lookAt(0, 1.25, 0);
+    camera.updateProjectionMatrix();
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(ratio * 2, 2));
+    board.position.set(0, 1.25, 0);
+    board.updateMatrixWorld();
+    return { camera, board, navigation: new Navigation(camera, [board]) };
+  }
+  it.each([0.68, 0.71, 0.94, 1.06, 1.13, 1.43, 1.44, 2.29, 16 / 9].flatMap(ratio => [0.5, 1, 16 / 9].map(aspect => [ratio, aspect])))('fits ratio %s at aspect %s', (ratio, aspect) => {
+    const { camera, board, navigation } = setup(ratio, aspect);
+    navigation.command({ type: 'focus', index: 0 });
+    for (let i = 0; i < 100; i++) navigation.update(0.02);
+    camera.updateMatrixWorld();
+    for (const x of [-ratio, ratio]) for (const y of [-1, 1]) {
+      const point = new THREE.Vector3(x, y + board.position.y, 0).project(camera);
+      expect(Math.abs(point.x)).toBeLessThanOrEqual(0.751);
+      expect(Math.abs(point.y)).toBeLessThanOrEqual(0.751);
+    }
+    expect(camera.rotation.z).toBe(0);
+  });
+  it('responds to movement immediately, coasts after release and cancels focus', () => {
+    const { camera, navigation } = setup();
+    navigation.command({ type: 'focus', index: 0 });
+    navigation.update(0.1);
+    const start = camera.position.clone();
+    navigation.command({ type: 'move', x: 1, y: 0, z: 0 });
+    navigation.update(0.016);
+    expect(camera.position.distanceTo(start)).toBeGreaterThan(0);
+    const moving = camera.position.clone();
+    navigation.command({ type: 'move', x: 0, y: 0, z: 0 });
+    navigation.update(0.016);
+    expect(camera.position.distanceTo(moving)).toBeGreaterThan(0);
+  });
+});
