@@ -1,6 +1,8 @@
 // Geometric diagnostic: visibility threshold is a provisional 15% residual contrast.
 // Use: node scripts/check-focus-visibility.mjs --diagnose [variant] [output.json]
-// This samples surfaces and does not replace a rendered or real-device check.
+// For a trial: --diagnose file placements.json output.json (focus height 50%).
+// This samples surfaces and does not replace collision, rendered or real-device checks.
+// Projected bounds are only approximate if a board crosses the camera plane.
 import * as T from 'three';
 import { WORKS } from '../src/app/domain/works/works.ts';
 import { ILLUST_RATIOS } from '../src/app/presentation/gallery/whitebox/board-sizes.ts';
@@ -18,13 +20,23 @@ const variant = process.argv[2 + offset] || 'baseline';
 let height =
   variant === 'height48'
     ? 0.48
-    : variant === 'height50'
+    : variant === 'height50' || variant === 'file'
       ? 0.5
       : variant === 'height52'
         ? 0.52
         : 0.58;
 const fog = variant === 'fog' ? 0.0125 : 0.025;
 let placements = winding(sizes, 1.5);
+if (variant === 'file') {
+  placements = JSON.parse(fs.readFileSync(process.argv[3 + offset], 'utf8'));
+  if (
+    !Array.isArray(placements) ||
+    placements.length !== sizes.length ||
+    !placements.every((p) => ['x', 'y', 'z', 'yaw'].every((k) => Number.isFinite(p[k])))
+  ) {
+    throw new Error('Trial must contain one finite x/y/z/yaw placement per work');
+  }
+}
 if (variant.startsWith('arc')) {
   const original = placements.map((p) => ({ ...p }));
   for (let group = 0; group < original.length; group += 3) {
@@ -71,6 +83,7 @@ for (const [name, aspect, fov] of [
     let cam = new T.PerspectiveCamera(fov, aspect, 0.1, 800);
     cam.updateProjectionMatrix();
     let b = boards[i];
+    const targetNormal = new T.Vector3(0, 0, 1).transformDirection(b.matrixWorld);
     cam.position.copy(focusPosition(cam, b, height, 0.7));
     if (variant === 'angleplus' || variant === 'angleminus') {
       let offset = cam.position.clone().sub(b.position);
@@ -113,6 +126,18 @@ for (const [name, aspect, fov] of [
     );
     let xl = Math.min(...corners.map((x) => x.x)),
       xr = Math.max(...corners.map((x) => x.x));
+    let targetSamplesOccluded = 0;
+    for (let x = -2; x <= 2; x++)
+      for (let y = -2; y <= 2; y++) {
+        const point = b.localToWorld(new T.Vector3((x * sizes[i].width) / 4.1, (y * 2) / 4.1, 0));
+        const ray = new T.Raycaster(
+          cam.position,
+          point.clone().sub(cam.position).normalize(),
+          0,
+          point.distanceTo(cam.position) + 0.001,
+        );
+        if (ray.intersectObjects(boards, false)[0]?.object !== b) targetSamplesOccluded++;
+      }
     let others = [];
     for (let j = 0; j < boards.length; j++) {
       if (j === i) continue;
@@ -121,6 +146,19 @@ for (const [name, aspect, fov] of [
         d = dir.length(),
         local = o.position.clone().applyMatrix4(cam.matrixWorldInverse);
       let angle = (Math.atan2(local.x, -local.z) * 180) / Math.PI;
+      const projectedCorners = [-1, 1].flatMap((x) =>
+        [-1, 1].map((y) =>
+          o.localToWorld(new T.Vector3((x * sizes[j].width) / 2, y, 0)).project(cam),
+        ),
+      );
+      const centerline = [-1, 1].map((y) => o.localToWorld(new T.Vector3(0, y, 0)).project(cam));
+      const xs = projectedCorners.map((p) => p.x),
+        ys = projectedCorners.map((p) => p.y);
+      const clipped = xs.some((x) => Math.abs(x) > 1) || ys.some((y) => Math.abs(y) > 1);
+      const projectedWidth =
+        Math.max(0, Math.min(1, Math.max(...xs)) - Math.max(-1, Math.min(...xs))) / 2;
+      const projectedHeight =
+        Math.max(0, Math.min(1, Math.max(...ys)) - Math.max(-1, Math.min(...ys))) / 2;
       let norm = new T.Vector3(0, 0, 1).transformDirection(o.matrixWorld);
       let front = cam.position.clone().sub(o.position).dot(norm) > 0;
       let inframe = 0,
@@ -179,6 +217,12 @@ for (const [name, aspect, fov] of [
         cause,
         angle: +angle.toFixed(1),
         distance: +d.toFixed(1),
+        viewerSideOffset: +o.position.clone().sub(b.position).dot(targetNormal).toFixed(2),
+        projectedWidth: +projectedWidth.toFixed(3),
+        projectedHeight: +projectedHeight.toFixed(3),
+        centerlineHeight: +Math.abs((centerline[1].y - centerline[0].y) / 2).toFixed(3),
+        clipped,
+        crossesCameraPlane: projectedCorners.some((p) => p.z > 1),
         trans: +trans.toFixed(3),
         inframe,
         occluded,
@@ -194,6 +238,7 @@ for (const [name, aspect, fov] of [
     output.push({
       screen: name,
       index: i + 1,
+      targetSamplesOccluded,
       widthFraction:
         (Math.max(...corners.map((p) => p.x)) - Math.min(...corners.map((p) => p.x))) / 2,
       heightFraction:
@@ -209,9 +254,10 @@ for (const [name, aspect, fov] of [
       right: R.map((x) => x.id),
     });
   }
-if (process.argv[3 + offset])
+const outputPath = process.argv[(variant === 'file' ? 4 : 3) + offset];
+if (outputPath)
   fs.writeFileSync(
-    process.argv[3 + offset],
+    outputPath,
     JSON.stringify({ variant, fog, height, placements, output }, null, 2),
   );
 console.log(
@@ -222,13 +268,18 @@ console.log(
   output.filter((x) => x.seqVisible).length,
   'sequentialBothSides',
   output.filter((x) => x.seqSides).length,
+  'sequentialAndTargetClear',
+  output.filter((x) => x.seqSides && x.targetSamplesOccluded === 0).length,
 );
 console.log(
   JSON.stringify(
     output.map((x) => [
       x.screen,
       x.index,
-      ...x.neighbors.map((n) => `${n.id}:${n.cause}:${n.angle}°/${n.distance}m`),
+      ...x.neighbors.map(
+        (n) =>
+          `${n.id}:${n.cause}:${n.angle}°/${n.distance}m:depth${n.viewerSideOffset}m:height${n.centerlineHeight}${n.clipped ? ':clipped' : ''}`,
+      ),
     ]),
   ),
 );

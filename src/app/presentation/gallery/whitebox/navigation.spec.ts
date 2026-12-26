@@ -1,8 +1,57 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { Navigation } from './navigation';
+import { focusPosition } from './focus-position';
 
 describe('Navigation', () => {
+  it('projects an equally tall neighbor on the viewer side at least as tall', () => {
+    for (const [aspect, fov] of [[1280 / 599, 54], [390 / 844, 70]]) {
+      const camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 800);
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 2));
+      board.position.y = 1.25;
+      board.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+      camera.position.copy(focusPosition(camera, board, 0.5, 0.7));
+      camera.lookAt(board.position);
+      camera.updateMatrixWorld();
+      const projectedHeight = (x: number, z: number) => {
+        const a = new THREE.Vector3(x, 0.25, z).project(camera);
+        const b = new THREE.Vector3(x, 2.25, z).project(camera);
+        return (b.y - a.y) / 2;
+      };
+      const target = projectedHeight(0, 0);
+      for (const offset of [0.1, 0.5, 1, 2]) {
+        expect(projectedHeight(1, offset)).toBeGreaterThan(target);
+      }
+    }
+  });
+  it('shows the portrait viewport angle conflict at the 50% trial distance', () => {
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 2));
+    board.position.y = 1.25;
+    board.updateMatrixWorld();
+    const desktop = new THREE.PerspectiveCamera(54, 1280 / 599, 0.1, 800);
+    const phone = new THREE.PerspectiveCamera(70, 390 / 844, 0.1, 800);
+    for (const camera of [desktop, phone]) {
+      camera.updateProjectionMatrix();
+      camera.position.copy(focusPosition(camera, board, 0.5, 0.7));
+      camera.lookAt(board.position);
+      camera.updateMatrixWorld();
+    }
+    const phoneHalfFov = Math.atan(
+      Math.tan(THREE.MathUtils.degToRad(phone.fov / 2)) * phone.aspect,
+    );
+    expect(phone.position.z).toBeLessThan(desktop.position.z);
+    // Every sample lies between the board and both cameras. Its horizontal
+    // angle at desktop is 20 degrees, regardless of its lateral placement.
+    for (let z = 0; z < phone.position.z - 0.1; z += 0.1) {
+      const point = new THREE.Vector3(0, board.position.y, z);
+      const desktopDepth = -point.clone().applyMatrix4(desktop.matrixWorldInverse).z;
+      point.x = Math.tan(THREE.MathUtils.degToRad(20)) * desktopDepth;
+      const phonePoint = point.clone().applyMatrix4(phone.matrixWorldInverse);
+      const phoneAngle = Math.atan2(Math.abs(phonePoint.x), -phonePoint.z);
+      expect(phoneAngle).toBeGreaterThan(phoneHalfFov);
+    }
+  });
   function setup(ratio = 1, aspect = 1, fov = 50) {
     const camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 100);
     camera.position.set(0, 5, 15);
