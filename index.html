@@ -21,10 +21,11 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@100..900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://use.fontawesome.com/releases/v5.15.4/css/all.css">
   
-  <!-- swiper -->
-  <link
-  rel="stylesheet"
-  href="https://cdn.jsdelivr.net/npm/swiper@11/swiper-bundle.min.css"/>
+  <!-- photoswipe -->
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/photoswipe/5.4.2/photoswipe.min.css" rel="stylesheet">
+
+  <!-- youtube facade -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/lite-youtube-embed/0.3.2/lite-yt-embed.min.css"/>
 
   
   <!-- css -->
@@ -39,43 +40,6 @@
 <body>
 
   <header>
-    <!-- ハンバーガー -->
-  
-    <div hamburger class="container">
-      <button class="hamburger">
-        <span class="bar1 inactive"></span>
-        <span class="bar2"></span>
-        <span class="bar3 inactive"></span>
-        <div hamburger class="text">MENU</div>
-      </button>
-    </div>
-  
-    <!-- ナビゲーション -->
-  
-    <nav nav-menu class="wrapper"> 
-      <ul  nav-menu class="link">    
-        
-  
-  
-        <!-- 2 -->
-        <li nav-menu>
-          <a href="works.html">
-            <p nav-menu class="about">ギャラリー</p>
-          </a>
-        </li>
-
-        <!-- 3 -->
-        <li nav-menu>
-            <a href="plofile.html">
-            <p nav-menu class="about">プロフィール</p>
-            </a>
-        </li>
-
-  
-      </ul>      
-  
-    </nav>
-
     <a href="index.html" class="TOP-link">
       <div class="TOP-link-container">
         <img src="img/TOP.png" alt="TOP-link"/>
@@ -101,69 +65,209 @@
     </div>
 
 
-    <div sample class="block">
+    <div class="block">
 
       <div class="sentence">
         <h2 class="title">作品</h2>
       </div>
 
-      <!-- カルーセル -->
-      <div class="swiper">
-        <div class="swiper-wrapper">
-          <div class="swiper-slide">
-            <div sample class="container">
-              <img src="img/rin01.jpg" alt="hosizora rin"/>
-              <div sample class="text">
-                <p  sample class="caption">
-                  私服　凛ちゃん
-                </p>
-              </div>
-            </div>
-          </div>
-          
-          <div class="swiper-slide">
-            <div sample class="container">
-              <img src="img/mizuki01.jpg" alt="akiyama mizuki"/>
-              <div sample class="text">
-                <p  sample class="caption">にゃんこ瑞希(2022/02/22)</p>
-              </div>
-            </div>
-          </div>
+    <div class="filters">
+      <input id="radio1" type="radio" name="filter" value="" checked> 
+        <label for="radio1" class="text">All</label>
+      <input id="radio2" type="radio" name="filter" value="Illust"> 
+        <label for="radio2" class="text">illust</label>
+      <input id="radio3" type="radio" name="filter" value="Movie"> 
+        <label for="radio3" class="text">movie</label>
+    </div>
 
-          <div class="swiper-slide">
-            <div sample class="container">
-              <img src="img/rei01.jpg" alt="ayanami rei"/>
-              <div sample class="text">
-                <p  sample class="caption">あやなみ詰め</p>
+    
+    <div id="gallery" class="grid">
+
+      <div works  data-category="Illust" class="item">
+        <div works class="container">
+          <a class="modal-image" target="_blank" href="img/rin01.jpg"  data-pswp-width="" data-pswp-height=""><img style="pointer-events: none"  src="img/rin01.jpg" alt="hosizora rin"/></a>
+          <div works class="caption-container">
+            <p class="tag">illust</p>
+            <p works class="caption">私服　凛ちゃん</p>
+          </div>
+        </div>
+      </div>
+
+      <div works  data-category="Illust" class="item">
+        <div works class="container">
+          <a class="modal-image" target="_blank" href="img/mizuki01.jpg"  data-pswp-width="" data-pswp-height=""><img style="pointer-events: none"  src="img/mizuki01.jpg" alt="akiyama mizuki"/></a>
+          <div works class="caption-container">
+            <p class="tag">illust</p>
+            <p works class="caption">にゃんこ瑞希(2022/02/22)</p>
+          </div>
+        </div>
+      </div>
+
+      <div works  data-category="Illust" class="item">
+        <div works class="container">
+          <a class="modal-image" target="_blank" href="img/rei01.jpg"  data-pswp-width="" data-pswp-height=""><img style="pointer-events: none"  src="img/rei01.jpg" alt="ayanami rei"/></a>
+          <div works class="caption-container">
+            <p class="tag">illust</p>
+            <p works class="caption">あやなみ詰め</p>
+          </div>
+        </div>
+      </div>
+
+      <div works  data-category="Illust" class="item">        
+        <div works class="container">
+          <a class="modal-image" target="_blank" href="img/napoli02.jpg"  data-pswp-width="" data-pswp-height=""><img loading="lazy" style="pointer-events: none"  src="img/napoli02.jpg" alt="napolimen"/></a>
+          <div works class="caption-container">
+            <p class="tag">illust</p>
+            <p works class="caption">ナポ男</p>
+          </div>
+        </div>
+      </div>
+
+      <div works  data-category="Illust" class="item">
+        <div works class="container">
+          <a class="modal-image" target="_blank" href="img/kaworu01.jpg"  data-pswp-width="" data-pswp-height=""><img loading="lazy" style="pointer-events: none"  src="img/kaworu01.jpg" alt="nagisa kaworu"/></a>
+          <div works class="caption-container">
+            <p class="tag">illust</p>
+            <p works class="caption">カヲルくん</p>
+          </div>
+        </div>
+      </div>
+      
+      <div works  data-category="Movie" class="item">
+        <div works class="container youtube">
+          <lite-youtube videoid="vnPYA9OejwE" playlabel="Play: Keynote (Google I/O '18)"></lite-youtube>
+          <div works class="caption-container">
+            <p class="tag">movie</p>
+            <p works class="caption">ナポリの男たち5周年</p>
+          </div>
+        </div>
+      </div>
+
+      <div works  data-category="Illust" class="item">
+        <div works class="container">
+          <a class="modal-image" target="_blank" href="img/nico.jpg"  data-pswp-width="" data-pswp-height=""><img loading="lazy" style="pointer-events: none"  src="img/nico.jpg" alt="yazawa nico"/></a>
+          <div works class="caption-container">
+            <p class="tag">illust</p>
+            <p works class="caption">七福神編　にこちゃん</p>
+          </div>
+        </div>
+      </div>
+      
+      <div works  data-category="Illust" class="item">
+        <div works class="container">
+          <a class="modal-image" target="_blank" href="img/SP.jpg"  data-pswp-width="" data-pswp-height=""><img loading="lazy" style="pointer-events: none"  src="img/SP.jpg" alt="Stan and kyle"/></a>
+          <div works class="caption-container">
+            <p class="tag">illust</p>
+            <p works class="caption">Stan & Kyle</p>
+          </div>
+        </div>
+      </div>
+      
+      <div works  data-category="Illust" class="item">
+        <div works class="container">
+          <a class="modal-image" target="_blank" href="img/200_voting.jpg"  data-pswp-width="" data-pswp-height=""><img loading="lazy" style="pointer-events: none"  src="img/200_voting.jpg" alt="ninki tohyo"/></a>
+          <div works class="caption-container">
+            <p class="tag">illust</p>
+            <p works class="caption">悪事厳禁ちゃん　他</p>
+          </div>
+        </div>
+      </div>
+      <div works  data-category="Movie" class="item">
+        <div works class="container youtube">
+          <lite-youtube videoid="3cB3e12_n1o" playlabel="Play: Keynote (Google I/O '18)"></lite-youtube>
+          <div works class="caption-container">
+            <p class="tag">movie</p>
+            <p works class="caption">外資系アニバ合作</p>
+          </div>
+        </div>
+      </div>
+
+      <div works  data-category="Illust" class="item">
+        <div works class="container">
+          <a class="modal-image" target="_blank" href="img/rantan.jpg"  data-pswp-width="" data-pswp-height=""><img loading="lazy" style="pointer-events: none"  src="img/rantan.jpg" alt="rantan"/></a>
+          <div works class="caption-container">
+            <p class="tag">illust</p>
+            <p works class="caption">🎃Youtube20万users</p>
+          </div>
+        </div>
+      </div>
+      
+      <div works  data-category="Illust" class="item">
+        <div works class="container">
+          <a class="modal-image" target="_blank" href="img/minecraft01.jpg"  data-pswp-width="" data-pswp-height=""><img loading="lazy" style="pointer-events: none"  src="img/minecraft01.jpg" alt="minecraft"/></a>
+          <div works class="caption-container">
+            <p class="tag">illust</p>
+            <p works class="caption">ナポ男のマイクラ</p>
+          </div>
+        </div>
+      </div>
+
+      <div works  data-category="Movie" class="item">
+        <div works class="container youtube">
+          <lite-youtube videoid="q9XqaENFPHQ" playlabel="Play: Keynote (Google I/O '18)"></lite-youtube>
+          <div works class="caption-container">
+            <p class="tag">movie</p>
+            <p works class="caption">ボクキミ</p>
+          </div>
+        </div>
+      </div>
+
+
+    </div>
+
+    </div>
+
+
+    <div plofile class="block">
+      <div plofile class="container">
+        <div plofile class="icon">
+          <img src="img/icon.png" alt="icon"/>
+        </div>
+        <div class="name-SNS">
+          <div class="name">MGK</div>
+          <div plofile class="SNS-link">
+            <div SNS-link class="container">
+              <a href="https://twitter.com/_M0G3K0"target="_blank" rel="noopener noreferrer">
+                <img src="svg/X.svg" alt="X"/>
+              </a>
+              <div SNS-link class="text">
+                X(Twitter)
               </div>
             </div>
-          </div>
-
-          <div class="swiper-slide">
-            <div sample class="container">
-              <img src="img/napoli02.jpg" alt="napolimen"/>
-              <div sample class="text">
-                <p  sample class="caption">ナポ男</p>
-              </div>
-            </div>
-          </div>
-
-          <div class="swiper-slide">
-            <div sample class="container">
-              <img src="img/kaworu01.jpg" alt="nagisa kaworu"/>
-              <div sample class="text">
-                <p  sample class="caption">カヲルくん</p>
+            <div SNS-link class="container">
+              <a href="https://www.youtube.com/@mgk9472"target="_blank" rel="noopener noreferrer">
+                <img src="svg/youtube.svg" alt="youtube"/>
+              </a>
+              <div SNS-link class="text">
+                  Youtube
               </div>
             </div>
           </div>
         </div>
       </div>
-
-      <a href="works.html" view class="btn-a">
-        <p class="btn-text">view all</p>
-      </a>
-
+      <div plofile class="sentence">
+        <ul plofile class="text">
+          <li><div class="dot"></div>
+            <div class="body">ペイントソフト : SAI / Procreate</div>
+          </li>
+          <li><div class="dot"></div>
+            <div class="body">編集ソフト : AviUtl / After effects</div>
+          </li>
+        </ul>
+        <p plofile class="text">
+          X(Twitter)では主に実況者のファンアートを描いたり、動画を制作したりしています。
+        </p>
+      </div>
     </div>
+
+    
+
+    
+
+
+    
+
+
   </div>
 
   <footer>
@@ -175,8 +279,14 @@
     <script  type='text/javascript' defer src="https://code.jquery.com/jquery-3.7.0.min.js" 
     integrity="sha256-2Pmvv0kuTBOenSvLm6bvfBSSHrUJ+3A7x6P5Ebd07/g=" crossorigin="anonymous"></script>
 
-    <!-- swiper -->
-    <script  type='text/javascript' src="https://cdn.jsdelivr.net/npm/swiper@11/swiper-bundle.min.js"></script>
+    <!-- Muuri -->
+    <script  type='text/javascript' src="https://cdnjs.cloudflare.com/ajax/libs/web-animations/2.3.1/web-animations.min.js"></script>
+    <script  type='text/javascript' defer src="https://cdn.jsdelivr.net/npm/muuri@0.9.5/dist/muuri.min.js"></script>
+    <!-- photoswipe -->
+    <script  type='text/javascript' defer src="https://cdnjs.cloudflare.com/ajax/libs/photoswipe/5.4.2/umd/photoswipe.umd.min.js"></script>
+    <script  type='text/javascript' defer src="https://cdnjs.cloudflare.com/ajax/libs/photoswipe/5.4.2/umd/photoswipe-lightbox.umd.min.js"></script>
+    <!-- youtube facade -->
+    <script  type='text/javascript' defer src="https://cdnjs.cloudflare.com/ajax/libs/lite-youtube-embed/0.3.2/lite-yt-embed.min.js"></script>
 
     <script  type='text/javascript' defer src="js/script.js"></script>
 

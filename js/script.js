@@ -43,24 +43,6 @@ $window.on( 'scroll' , function(){
 $window.trigger('scroll');
 
 
-//カルーセル
-const mySwiper = new Swiper ('.swiper', {
-  // 以下にオプションを設定
-  loop: true, //最後に達したら先頭に戻る
-  
-  slidesPerView: '1.4', //何枚表示するか
-  speed: 2000, // スライドアニメーションのスピード（ミリ秒）
-  centeredSlides : true,
-  autoplay: { //自動再生する
-  delay: 4000, //次のスライドに切り替わるまでの時間
-  disableOnInteraction: false, //ユーザーが操作したら止めるか
-  waitForTransition: false, // アニメーションの間にスライドを止めるか
-  },
-  spaceBetween: '15',
-  });
-
-
-
 //タブ
 
 'use strict'; /* 厳格にエラーをチェック */

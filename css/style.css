@@ -1209,6 +1209,8 @@ input[type="radio"]{
 }
 .filters {
   text-align: center;
+  align-self: center;
+  width: 100%;
 }
 
 .filters * {
