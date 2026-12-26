@@ -103,6 +103,7 @@ export class Environment {
     this.mirrorMaterials.forEach(material => material.opacity = THREE.MathUtils.lerp(material.opacity, target.reflection, t));
     if (this.quality === 'standard') boards.forEach((board, i) => {
       const mirror = this.mirrors[i];
+      mirror.visible = board.visible;
       mirror.position.set(board.position.x, -board.position.y, board.position.z);
       mirror.rotation.set(-board.rotation.x, board.rotation.y, -board.rotation.z);
       mirror.scale.set(1, -1, 1);

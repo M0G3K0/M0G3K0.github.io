@@ -2,9 +2,13 @@ import * as THREE from 'three';
 import { LAYOUTS, LAYOUT_SETTINGS, LayoutName } from './layouts';
 import { Command, Navigation, NavigationInput } from './navigation';
 import { Environment, EnvironmentMode, Quality, selectQuality } from './environment';
+import { WORKS } from '../../../domain/works/works';
 
 // Step 1 の検証用寸法。最終的な作品配置や作品データとは独立させる。
-const RATIOS = [1.44, 1.13, 1.06, 2.29, 1.44, 1.43, 1.06, 0.68, 0.71, 0.94, 16 / 9, 16 / 9, 16 / 9];
+const ILLUST_RATIOS = [1.44, 1.13, 1.06, 2.29, 1.44, 1.43, 1.06, 0.68, 0.71, 0.94];
+let illustIndex = 0;
+const RATIOS = WORKS.map(work => work.type === 'movie' ? 16 / 9 : ILLUST_RATIOS[illustIndex++]);
+export type WorkFilter = 'all' | 'illust' | 'movie';
 
 export class WhiteboxEngine {
   private readonly scene = new THREE.Scene();
@@ -15,6 +19,9 @@ export class WhiteboxEngine {
   readonly initialQuality: Quality;
   private readonly input: NavigationInput;
   private readonly boards: THREE.Mesh[] = [];
+  private activeBoards: THREE.Mesh[] = [];
+  private layout: LayoutName = 'rows';
+  private filter: WorkFilter = 'all';
   private readonly observer: ResizeObserver;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -35,7 +42,8 @@ export class WhiteboxEngine {
     this.initialQuality = selectQuality(window.devicePixelRatio || 1, navigator.hardwareConcurrency || 4, memory);
     this.environment.setQuality(this.initialQuality);
     this.scene.updateMatrixWorld(true);
-    this.navigation = new Navigation(this.camera, this.boards);
+    this.activeBoards = [...this.boards];
+    this.navigation = new Navigation(this.camera, this.activeBoards);
     this.input = new NavigationInput(canvas, command => this.command(command), (x, y) => this.pick(x, y));
     Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none' });
     this.container.appendChild(canvas);
@@ -78,21 +86,38 @@ export class WhiteboxEngine {
   setMode(mode: EnvironmentMode): void { this.environment.setMode(mode); }
   setQuality(quality: Quality): void { this.environment.setQuality(quality); }
 
-  setLayout(name: LayoutName): void {
-    const sizes = RATIOS.map(ratio => ({ width: 2 * ratio, height: 2 }));
-    const placements = LAYOUTS[name].place(sizes, LAYOUT_SETTINGS.gap);
+  setTourListener(listener: (active: boolean) => void): void { this.navigation.setTourListener(listener); }
+  startTour(): void { this.navigation.startTour(); }
+  stopTour(): void { this.navigation.stopTour(); }
+  setFilter(filter: WorkFilter): void { this.filter = filter; this.rebuildLayout(); }
+  setLayout(name: LayoutName): void { this.layout = name; this.rebuildLayout(); }
+
+  private rebuildLayout(): void {
+    const restartTour = this.navigation.isTouring();
+    this.navigation.stopTour();
+    this.activeBoards = this.boards.filter((board, i) => {
+      board.visible = this.filter === 'all' || WORKS[i].type === this.filter;
+      return board.visible;
+    });
+    const sizes = this.activeBoards.map(board => {
+      const { width, height } = (board.geometry as THREE.PlaneGeometry).parameters;
+      return { width, height };
+    });
+    const placements = LAYOUTS[this.layout].place(sizes, LAYOUT_SETTINGS.gap);
     placements.forEach((placement, i) => {
-      this.boards[i].position.set(placement.x, placement.y, placement.z);
-      this.boards[i].rotation.set(0, placement.yaw, 0);
+      this.activeBoards[i].position.set(placement.x, placement.y, placement.z);
+      this.activeBoards[i].rotation.set(0, placement.yaw, 0);
     });
     this.scene.updateMatrixWorld(true);
-    // 移動中のフォーカス先が古い配置に残らないよう解除する。
-    this.navigation.command({ type: 'release' });
+    this.navigation.setBoards(this.activeBoards);
+    if (restartTour) this.navigation.startTour();
   }
 
   resetView(): void {
+    this.navigation.stopTour();
+    if (!this.activeBoards.length) return;
     const bounds = new THREE.Box3();
-    this.boards.forEach(board => bounds.expandByObject(board));
+    this.activeBoards.forEach(board => bounds.expandByObject(board));
     const center = bounds.getCenter(new THREE.Vector3());
     const radius = Math.max(bounds.getBoundingSphere(new THREE.Sphere()).radius, 1);
     const halfVertical = THREE.MathUtils.degToRad(this.camera.fov / 2);
@@ -110,8 +135,8 @@ export class WhiteboxEngine {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1), this.camera);
-    const hit = raycaster.intersectObjects(this.boards)[0];
-    if (hit) this.command({ type: 'focus', index: this.boards.indexOf(hit.object as THREE.Mesh) });
+    const hit = raycaster.intersectObjects(this.activeBoards)[0];
+    if (hit) this.command({ type: 'focus', index: this.activeBoards.indexOf(hit.object as THREE.Mesh) });
   }
 
   private resize(): void {

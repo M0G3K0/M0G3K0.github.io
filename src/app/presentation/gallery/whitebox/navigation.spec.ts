@@ -38,4 +38,43 @@ describe('Navigation', () => {
     navigation.update(0.016);
     expect(camera.position.distanceTo(moving)).toBeGreaterThan(0);
   });
+  it('tours boards in order, dwells, and stops at the end', () => {
+    const { camera, board, navigation } = setup();
+    const second = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    second.position.set(6, 1.25, 0); second.updateMatrixWorld();
+    navigation.setBoards([board, second]);
+    navigation.startTour();
+    for (let i = 0; i < 30; i++) navigation.update(0.05);
+    expect(camera.position.x).toBeCloseTo(0, 2);
+    for (let i = 0; i < 105; i++) navigation.update(0.05);
+    expect(camera.position.x).toBeCloseTo(6, 2);
+    expect(navigation.isTouring()).toBe(true);
+    for (let i = 0; i < 70; i++) navigation.update(0.05);
+    expect(navigation.isTouring()).toBe(false);
+  });
+  it.each([
+    { type: 'move', x: 1, y: 0, z: 0 } as const,
+    { type: 'look', x: 2, y: 0 } as const,
+    { type: 'focus', index: 0 } as const,
+    { type: 'next' } as const,
+  ])('interrupts the tour for $type', command => {
+    const { navigation } = setup();
+    navigation.startTour(); navigation.update(0.05);
+    navigation.command(command);
+    expect(navigation.isTouring()).toBe(false);
+  });
+  it('handles no eligible boards and navigates only the replacement list', () => {
+    const { camera, board, navigation } = setup();
+    navigation.setBoards([]);
+    navigation.startTour(); navigation.command({ type: 'next' }); navigation.update(0.05);
+    expect(navigation.isTouring()).toBe(false);
+    const other = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    other.position.set(8, 1.25, 0); other.updateMatrixWorld();
+    navigation.setBoards([other]);
+    navigation.command({ type: 'next' });
+    for (let i = 0; i < 100; i++) navigation.update(0.02);
+    expect(camera.position.x).toBeCloseTo(8, 2);
+    expect(camera.position.x).not.toBe(board.position.x);
+  });
+
 });
