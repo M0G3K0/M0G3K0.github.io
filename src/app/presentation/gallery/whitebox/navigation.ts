@@ -25,13 +25,16 @@ export class Navigation {
   private focused = false;
   private touring = false;
   private dwell = 0;
+  private onSelectionChange: (index: number) => void = () => {};
   private onTourChange: (active: boolean) => void = () => {};
 
+  setSelectionListener(listener: (index: number) => void): void { this.onSelectionChange = listener; }
   setTourListener(listener: (active: boolean) => void): void { this.onTourChange = listener; }
   isTouring(): boolean { return this.touring; }
   setBoards(boards: THREE.Mesh[]): void {
     this.boards = boards;
     this.selected = -1;
+    this.onSelectionChange(-1);
     this.transition = undefined;
     this.focused = false;
   }
@@ -58,7 +61,7 @@ export class Navigation {
   }
 
   reset(position: THREE.Vector3, target: THREE.Vector3): void {
-    this.transition = undefined; this.focused = false; this.selected = -1;
+    this.transition = undefined; this.focused = false; this.selected = -1; this.onSelectionChange(-1);
     this.velocity.set(0, 0, 0); this.movement.set(0, 0, 0);
     this.camera.position.copy(position);
     const direction = target.clone().sub(position).normalize();
@@ -71,17 +74,18 @@ export class Navigation {
     switch (command.type) {
       case 'move':
         this.movement.set(command.x, command.y, command.z).clampLength(0, 1);
-        if (this.movement.lengthSq()) { this.transition = undefined; this.focused = false; }
+        if (this.movement.lengthSq()) { this.transition = undefined; this.focused = false; this.onSelectionChange(-1); }
         break;
       case 'look':
         this.transition = undefined;
+        this.focused = false; this.onSelectionChange(-1);
         this.yaw -= command.x * NAVIGATION.lookSensitivity;
         this.pitch = THREE.MathUtils.clamp(this.pitch - command.y * NAVIGATION.lookSensitivity, -NAVIGATION.pitchLimit, NAVIGATION.pitchLimit);
         break;
       case 'focus': this.focus(command.index); break;
       case 'next': if (this.boards.length) this.focus((this.selected + 1 + this.boards.length) % this.boards.length); break;
       case 'previous': if (this.boards.length) this.focus((this.selected < 0 ? 0 : this.selected - 1 + this.boards.length) % this.boards.length); break;
-      case 'release': this.transition = undefined; this.focused = false; break;
+      case 'release': this.transition = undefined; this.focused = false; this.onSelectionChange(-1); break;
     }
   }
 
@@ -89,6 +93,7 @@ export class Navigation {
     const board = this.boards[index];
     if (!board) return;
     this.selected = index;
+    this.onSelectionChange(index);
     this.focused = true;
     this.velocity.set(0, 0, 0);
     const geometry = board.geometry as THREE.PlaneGeometry;

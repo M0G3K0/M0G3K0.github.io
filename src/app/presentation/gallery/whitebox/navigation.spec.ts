@@ -77,4 +77,15 @@ describe('Navigation', () => {
     expect(camera.position.x).not.toBe(board.position.x);
   });
 
+  it('reports focus changes and clears the displayed selection on manual input and list changes', () => {
+    const { navigation, board } = setup();
+    const changes: number[] = [];
+    navigation.setSelectionListener(index => changes.push(index));
+    navigation.command({ type: 'focus', index: 0 });
+    navigation.command({ type: 'look', x: 5, y: 0 });
+    navigation.command({ type: 'focus', index: 0 });
+    navigation.setBoards([board]);
+    expect(changes).toEqual([0, -1, 0, -1]);
+  });
+
 });
