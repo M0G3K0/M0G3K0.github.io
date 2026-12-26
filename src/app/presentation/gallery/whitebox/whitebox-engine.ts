@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LAYOUTS, LAYOUT_SETTINGS, LayoutName } from './layouts';
 import { Command, Navigation, NavigationInput } from './navigation';
+import { Environment, EnvironmentMode, Quality, selectQuality } from './environment';
 
 // Step 1 の検証用寸法。最終的な作品配置や作品データとは独立させる。
 const RATIOS = [1.44, 1.13, 1.06, 2.29, 1.44, 1.43, 1.06, 0.68, 0.71, 0.94, 16 / 9, 16 / 9, 16 / 9];
@@ -10,6 +11,8 @@ export class WhiteboxEngine {
   private readonly camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
   private readonly renderer: THREE.WebGLRenderer;
   private readonly navigation: Navigation;
+  private readonly environment: Environment;
+  readonly initialQuality: Quality;
   private readonly input: NavigationInput;
   private readonly boards: THREE.Mesh[] = [];
   private readonly observer: ResizeObserver;
@@ -27,6 +30,10 @@ export class WhiteboxEngine {
     this.camera.position.set(0, 16, 25);
     this.camera.lookAt(0, 1, -5);
     this.makeScene();
+    this.environment = new Environment(this.scene, this.boards);
+    const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    this.initialQuality = selectQuality(window.devicePixelRatio || 1, navigator.hardwareConcurrency || 4, memory);
+    this.environment.setQuality(this.initialQuality);
     this.scene.updateMatrixWorld(true);
     this.navigation = new Navigation(this.camera, this.boards);
     this.input = new NavigationInput(canvas, command => this.command(command), (x, y) => this.pick(x, y));
@@ -41,19 +48,6 @@ export class WhiteboxEngine {
   }
 
   private makeScene(): void {
-    const floorGeometry = new THREE.PlaneGeometry(40, 40);
-    const floorMaterial = new THREE.MeshBasicMaterial({ color: '#dedede' });
-    this.geometries.push(floorGeometry);
-    this.materials.push(floorMaterial);
-    const floor = new THREE.Mesh(floorGeometry, floorMaterial);
-    floor.rotation.x = -Math.PI / 2;
-    this.scene.add(floor);
-    const grid = new THREE.GridHelper(40, 40, '#aaaaaa', '#c4c4c4');
-    grid.position.y = 0.01;
-    this.scene.add(grid);
-    this.geometries.push(grid.geometry);
-    this.materials.push(...(Array.isArray(grid.material) ? grid.material : [grid.material]));
-
     RATIOS.forEach((ratio, index) => {
       const height = 2;
       const geometry = new THREE.PlaneGeometry(height * ratio, height);
@@ -80,6 +74,9 @@ export class WhiteboxEngine {
       this.textures.push(texture);
     });
   }
+
+  setMode(mode: EnvironmentMode): void { this.environment.setMode(mode); }
+  setQuality(quality: Quality): void { this.environment.setQuality(quality); }
 
   setLayout(name: LayoutName): void {
     const sizes = RATIOS.map(ratio => ({ width: 2 * ratio, height: 2 }));
@@ -132,6 +129,7 @@ export class WhiteboxEngine {
     const delta = this.previousTime ? (time - this.previousTime) / 1000 : 0;
     this.previousTime = time;
     this.navigation.update(delta);
+    this.environment.update(delta, this.boards);
     this.renderer.render(this.scene, this.camera);
     this.elapsed += delta;
     this.frames++;
@@ -147,6 +145,7 @@ export class WhiteboxEngine {
     this.renderer.setAnimationLoop(null);
     this.observer.disconnect();
     this.input.dispose();
+    this.environment.dispose();
     this.geometries.forEach(geometry => geometry.dispose());
     this.materials.forEach(material => material.dispose());
     this.textures.forEach(texture => texture.dispose());
