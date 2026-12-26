@@ -1,4 +1,5 @@
 // Node 22.18+: node scripts/check-focus-paths.mjs placements.json
+// Add --representative for 02, 04 and 07 while iterating.
 // Checks whether the current pathfinder reaches each focus position, then the next.
 import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
@@ -26,8 +27,9 @@ const boards = WORKS.map((work, i) => {
   return board;
 });
 let failures = 0;
+const indices = process.argv.includes('--representative') ? [1, 3, 6] : boards.map((_, i) => i);
 for (const [screen, aspect, fov, entranceZ] of [
-  ['PC 1280x599', 1280 / 599, 54, 8],
+  ['PC 1280x720', 1280 / 720, 54, 8],
   ['mobile 390x844', 390 / 844, 70, 15],
 ]) {
   const camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 800);
@@ -38,10 +40,10 @@ for (const [screen, aspect, fov, entranceZ] of [
     return !!path && path[path.length - 1].distanceTo(to) <= 0.15;
   };
   const entrance = new THREE.Vector3(0, 1.6, entranceZ);
-  const inaccessible = destinations.flatMap((to, i) => (reaches(entrance, to) ? [] : [i + 1]));
-  const transitions = destinations
-    .slice(0, -1)
-    .flatMap((from, i) => (reaches(from, destinations[i + 1]) ? [] : [`${i + 1}->${i + 2}`]));
+  const inaccessible = indices.flatMap((i) => (reaches(entrance, destinations[i]) ? [] : [i + 1]));
+  const transitions = indices
+    .filter((i) => i + 1 < destinations.length)
+    .flatMap((i) => (reaches(destinations[i], destinations[i + 1]) ? [] : [`${i + 1}->${i + 2}`]));
   failures += inaccessible.length + transitions.length;
   console.log(screen, JSON.stringify({ inaccessible, transitions }));
 }
