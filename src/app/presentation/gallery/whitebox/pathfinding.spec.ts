@@ -4,6 +4,7 @@ import { findPath, safeMove } from './pathfinding';
 import { winding } from './layouts';
 import { Navigation } from './navigation';
 import { WORKS } from '../../../domain/works/works';
+import { ILLUST_RATIOS } from './board-sizes';
 
 describe('floor movement', () => {
   const board = new THREE.Mesh(new THREE.PlaneGeometry(4, 2));
@@ -30,7 +31,8 @@ describe('floor movement', () => {
 });
 
 describe('curve layout', () => {
-  const widths = [2.88, 2.26, 2.12, 4.58, 2.88, 32 / 9, 2.86, 2.12, 1.36, 32 / 9, 1.42, 1.88, 32 / 9];
+  let illustration = 0;
+  const widths = WORKS.map(work => 2 * (work.type === 'movie' ? 16 / 9 : ILLUST_RATIOS[illustration++]));
   const sizes = widths.map((width, i) => ({ id: WORKS[i].image ?? WORKS[i].youtubeId ?? String(i), width, height: 2 }));
   it('is deterministic and supports 0, 3 and 30 works', () => {
     expect(winding(sizes, 1.5)).toEqual(winding(sizes, 1.5));

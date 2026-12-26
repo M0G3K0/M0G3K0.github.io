@@ -5,9 +5,13 @@ import { Environment, Quality, selectQuality } from './environment';
 import { WORKS } from '../../../domain/works/works';
 import { ILLUST_RATIOS } from './board-sizes';
 
-// Step 1 の検証用寸法。最終的な作品配置や作品データとは独立させる。
+// 配置は画像の実寸比を使い、縦横を引き伸ばさない。
 let illustIndex = 0;
 const RATIOS = WORKS.map(work => work.type === 'movie' ? 16 / 9 : ILLUST_RATIOS[illustIndex++]);
+const imageUrl = (index: number): string => {
+  const work = WORKS[index];
+  return work.image ? new URL(work.image, document.baseURI).href : `https://i.ytimg.com/vi/${work.youtubeId}/mqdefault.jpg`;
+};
 export type WorkFilter = 'all' | 'illust' | 'movie';
 
 export class WhiteboxEngine {
@@ -60,22 +64,22 @@ export class WhiteboxEngine {
   }
 
   private makeScene(): void {
+    const loader = new THREE.TextureLoader();
     RATIOS.forEach((ratio, index) => {
       const height = 2;
       const geometry = new THREE.PlaneGeometry(height * ratio, height);
-      const label = document.createElement('canvas');
-      label.width = Math.round(512 * ratio);
-      label.height = 512;
-      const ctx = label.getContext('2d');
-      if (!ctx) throw new Error('作品番号を描画できません');
-      ctx.fillStyle = '#fafafa';
-      ctx.fillRect(0, 0, label.width, label.height);
-      ctx.fillStyle = '#555555';
-      ctx.font = '120px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(index + 1).padStart(2, '0'), label.width / 2, label.height / 2);
-      const texture = new THREE.CanvasTexture(label);
+      const texture: THREE.Texture = loader.load(imageUrl(index), undefined, undefined, () => {
+        // ネットワークや画像の読み込みに失敗した場合も選択・移動できる。
+        const fallback = document.createElement('canvas');
+        fallback.width = 512; fallback.height = Math.round(512 / ratio);
+        const ctx = fallback.getContext('2d');
+        if (!ctx) return;
+        ctx.fillStyle = '#d5e0e4'; ctx.fillRect(0, 0, fallback.width, fallback.height);
+        ctx.fillStyle = '#29383e'; ctx.font = '24px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(WORKS[index].type === 'movie' ? 'VIDEO' : 'IMAGE', fallback.width / 2, fallback.height / 2);
+        texture.image = fallback;
+        texture.needsUpdate = true;
+      });
       texture.colorSpace = THREE.SRGBColorSpace;
       const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
       const board = new THREE.Mesh(geometry, material);
@@ -98,8 +102,10 @@ export class WhiteboxEngine {
 
   getFocusedImage(position: number): string | null {
     const board = this.activeBoards[position - 1];
-    const image = (board?.material as THREE.MeshBasicMaterial | undefined)?.map?.image;
-    return image instanceof HTMLCanvasElement ? image.toDataURL() : null;
+    const index = board ? this.boards.indexOf(board) : -1;
+    if (index < 0) return null;
+    const image = (board?.material as THREE.MeshBasicMaterial).map?.image;
+    return image instanceof HTMLCanvasElement ? image.toDataURL() : imageUrl(index);
   }
 
   setPaused(paused: boolean): void {
