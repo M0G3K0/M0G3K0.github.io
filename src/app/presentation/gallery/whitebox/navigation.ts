@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { findPath, safeMove } from './pathfinding';
+import { focusPosition } from './focus-position';
 
 // Step 2 の操作検証用。実機で触って調整する値。
 export const NAVIGATION = {
@@ -101,33 +102,8 @@ export class Navigation {
     this.onSelectionChange(index);
     this.focused = true;
     this.velocity.set(0, 0, 0);
-    const geometry = board.geometry as THREE.PlaneGeometry;
-    const { width, height } = geometry.parameters;
-    const normal = new THREE.Vector3(0, 0, 1).transformDirection(board.matrixWorld);
     const center = board.getWorldPosition(new THREE.Vector3());
-    const probe = this.camera.clone();
-    const corners = [-1, 1].flatMap(x => [-1, 1].map(y =>
-      board.localToWorld(new THREE.Vector3(x * width / 2, y * height / 2, 0)),
-    ));
-    const fits = (distance: number): boolean => {
-      probe.position.copy(center).addScaledVector(normal, distance);
-      probe.position.y = 1.6;
-      probe.lookAt(center);
-      probe.updateMatrixWorld();
-      const projected = corners.map(corner => corner.clone().project(probe));
-      const xs = projected.map(point => point.x);
-      const ys = projected.map(point => point.y);
-      return (Math.max(...xs) - Math.min(...xs)) / 2 <= NAVIGATION.focusWidth
-        && (Math.max(...ys) - Math.min(...ys)) / 2 <= NAVIGATION.focusHeight;
-    };
-    let low = 0.1;
-    let high = 100;
-    for (let i = 0; i < 30; i++) {
-      const mid = (low + high) / 2;
-      if (fits(mid)) high = mid; else low = mid;
-    }
-    const to = center.clone().addScaledVector(normal, high);
-    to.y = 1.6;
+    const to = focusPosition(this.camera, board, NAVIGATION.focusHeight, NAVIGATION.focusWidth);
     const direction = center.clone().sub(to).normalize();
     let targetYaw = Math.atan2(-direction.x, -direction.z);
     targetYaw = this.yaw + THREE.MathUtils.euclideanModulo(targetYaw - this.yaw + Math.PI, 2 * Math.PI) - Math.PI;

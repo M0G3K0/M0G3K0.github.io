@@ -3,9 +3,9 @@ import { LAYOUTS, LAYOUT_SETTINGS, LayoutName, winding } from './layouts';
 import { Command, Navigation, NavigationInput } from './navigation';
 import { Environment, Quality, selectQuality } from './environment';
 import { WORKS } from '../../../domain/works/works';
+import { ILLUST_RATIOS } from './board-sizes';
 
 // Step 1 の検証用寸法。最終的な作品配置や作品データとは独立させる。
-const ILLUST_RATIOS = [1.44, 1.13, 1.06, 2.29, 1.44, 1.43, 1.06, 0.68, 0.71, 0.94];
 let illustIndex = 0;
 const RATIOS = WORKS.map(work => work.type === 'movie' ? 16 / 9 : ILLUST_RATIOS[illustIndex++]);
 export type WorkFilter = 'all' | 'illust' | 'movie';
