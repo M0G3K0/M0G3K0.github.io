@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { findPath, safeMove } from './pathfinding';
+import { winding } from './layouts';
+import { Navigation } from './navigation';
+import { WORKS } from '../../../domain/works/works';
+
+describe('floor movement', () => {
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(4, 2));
+  board.position.set(0, 1.25, 0);
+  board.updateMatrixWorld();
+  it('stops before a board and keeps destinations inside the bounds', () => {
+    const start = new THREE.Vector3(0, 1.6, 4);
+    const stop = safeMove(start, new THREE.Vector3(0, 1.6, -4), [board]);
+    expect(stop.z).toBeGreaterThan(0.42);
+    expect(safeMove(start, new THREE.Vector3(900, 1.6, 4), []).x).toBeLessThanOrEqual(500);
+  });
+  it('routes around a board or stops before it', () => {
+    const start = new THREE.Vector3(0, 1.6, 4);
+    const end = new THREE.Vector3(0, 1.6, -4);
+    const path = findPath(start, end, [board]);
+    expect(path).not.toBeNull();
+    let current = start;
+    for (const point of path!) {
+      const safe = safeMove(current, point, [board]);
+      expect(safe.distanceTo(point)).toBeLessThan(0.001);
+      current = point;
+    }
+  });
+});
+
+describe('curve layout', () => {
+  const widths = [2.88, 2.26, 2.12, 4.58, 2.88, 32 / 9, 2.86, 2.12, 1.36, 32 / 9, 1.42, 1.88, 32 / 9];
+  const sizes = widths.map((width, i) => ({ id: WORKS[i].image ?? WORKS[i].youtubeId ?? String(i), width, height: 2 }));
+  it('is deterministic and supports 0, 3 and 30 works', () => {
+    expect(winding(sizes, 1.5)).toEqual(winding(sizes, 1.5));
+    for (const count of [0, 3, 30]) {
+      const works = Array.from({length: count}, (_, i) => ({id: String(i), width: 2, height: 2}));
+      const layout = winding(works, 1.5);
+      expect(layout).toHaveLength(count);
+      expect(layout.every(p => Object.values(p).every(Number.isFinite))).toBe(true);
+    }
+  });
+  it.each(['all', 'illust', 'movie'] as const)('can focus every %s work in the curve without losing the tour', filter => {
+    const selected = sizes.filter((_, index) => filter === 'all' || WORKS[index].type === filter);
+    const placements = winding(selected, 1.5);
+    const boards = placements.map((placement) => {
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(selected[placements.indexOf(placement)].width, 2));
+      board.position.set(placement.x, placement.y, placement.z);
+      board.rotation.y = placement.yaw;
+      board.updateMatrixWorld();
+      return board;
+    });
+    const camera = new THREE.PerspectiveCamera(54, 1.5, 0.1, 800);
+    camera.position.set(0, 1.6, 6);
+    const navigation = new Navigation(camera, boards);
+    const seen: number[] = [];
+    navigation.setSelectionListener(index => seen.push(index));
+    navigation.startTour();
+    for (let i = 0; i < 30000 && navigation.isTouring(); i++) navigation.update(0.05);
+    expect(seen.filter(i => i >= 0)).toEqual(boards.map((_, i) => i));
+    expect(seen).not.toContain(-1);
+    expect(navigation.isTouring()).toBe(false);
+  });
+
+});

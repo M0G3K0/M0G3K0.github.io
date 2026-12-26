@@ -23,3 +23,24 @@ const spiral: Layout = (sizes, gap) => {
 };
 export const LAYOUTS = { rows: { label: 'A: 列配置', place: rows }, arc: { label: 'B: 円弧配置', place: arc }, circles: { label: 'C: 同心円配置', place: circles }, spiral: { label: 'D: 螺旋配置', place: spiral } } satisfies Record<string, { label: string; place: Layout }>;
 export type LayoutName = keyof typeof LAYOUTS;
+
+// 基準曲線の左右に、作品固有の再現可能なゆらぎを与える。
+export function winding(sizes: (BoardSize & { id: string })[], gap: number, variation = 1): Placement[] {
+  if (!sizes.length) return [];
+  const step = spacing(sizes, gap) / 0.85;
+  let along = 0;
+  return sizes.map((size, index) => {
+    let hash = 2166136261;
+    for (const char of size.id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+    const jitter = (shift: number) => (((hash >>> shift) & 255) / 127.5 - 1) * variation;
+    if (index) along += step * (index % 3 === 0 ? 1.3 : 1) * (1 + jitter(8) * 0.15);
+    const x = 3 * Math.sin(along / 12);
+    const derivative = 0.25 * Math.cos(along / 12);
+    const normalX = 1 / Math.hypot(1, derivative);
+    const normalZ = derivative * normalX;
+    const side = [1, -1, 1, 1, -1, -1][index % 6];
+    const distance = 3.5 + jitter(16) * Math.min(size.width * 0.25, 0.7);
+    const nx = -side * normalX, nz = -side * normalZ;
+    return { x: x + side * normalX * distance, y: LAYOUT_SETTINGS.centerHeight, z: -along + side * normalZ * distance, yaw: Math.atan2(nx, nz) + jitter(24) * Math.PI / 18 };
+  });
+}

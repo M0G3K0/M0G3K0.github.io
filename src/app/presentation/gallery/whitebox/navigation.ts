@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { findPath, safeMove } from './pathfinding';
 
 // Step 2 の操作検証用。実機で触って調整する値。
 export const NAVIGATION = {
-  speed: 5, acceleration: 12, damping: 3, lookSensitivity: 0.003,
-  pitchLimit: 1.25, focusOccupancy: 0.75, focusDuration: 1.2,
+  speed: 2.8, acceleration: 14 / 3, damping: 10 / 3, lookSensitivity: 0.0022,
+  pitchLimit: 1.05, focusOccupancy: 0.58, focusDuration: 1.8,
   bounds: { minX: -18, maxX: 18, minY: 0.5, maxY: 20, minZ: -18, maxZ: 35 },
   dragThreshold: 5, tourDwell: 3,
 } as const;
@@ -12,6 +13,7 @@ export type Command =
   | { type: 'move'; x: number; y: number; z: number }
   | { type: 'look'; x: number; y: number }
   | { type: 'focus'; index: number }
+  | { type: 'walk'; position: THREE.Vector3 }
   | { type: 'next' | 'previous' | 'release' };
 
 export class Navigation {
@@ -23,6 +25,7 @@ export class Navigation {
   private selected = -1;
   private transition?: { from: THREE.Vector3; to: THREE.Vector3; yaw: number; pitch: number; elapsed: number };
   private focused = false;
+  private path: THREE.Vector3[] = [];
   private touring = false;
   private dwell = 0;
   private onSelectionChange: (index: number) => void = () => {};
@@ -70,6 +73,7 @@ export class Navigation {
   }
 
   command(command: Command): void {
+    if (command.type !== 'move' || command.x || command.y || command.z) this.path = [];
     if (command.type !== 'move' || command.x || command.y || command.z) this.stopTour();
     switch (command.type) {
       case 'move':
@@ -82,6 +86,7 @@ export class Navigation {
         this.yaw -= command.x * NAVIGATION.lookSensitivity;
         this.pitch = THREE.MathUtils.clamp(this.pitch - command.y * NAVIGATION.lookSensitivity, -NAVIGATION.pitchLimit, NAVIGATION.pitchLimit);
         break;
+      case 'walk': this.walk(command.position); break;
       case 'focus': this.focus(command.index); break;
       case 'next': if (this.boards.length) this.focus((this.selected + 1 + this.boards.length) % this.boards.length); break;
       case 'previous': if (this.boards.length) this.focus((this.selected < 0 ? 0 : this.selected - 1 + this.boards.length) % this.boards.length); break;
@@ -103,10 +108,25 @@ export class Navigation {
     const normal = new THREE.Vector3(0, 0, 1).transformDirection(board.matrixWorld);
     const center = board.getWorldPosition(new THREE.Vector3());
     const to = center.clone().addScaledVector(normal, distance);
+    to.y = 1.6;
     const direction = center.clone().sub(to).normalize();
     let targetYaw = Math.atan2(-direction.x, -direction.z);
     targetYaw = this.yaw + THREE.MathUtils.euclideanModulo(targetYaw - this.yaw + Math.PI, 2 * Math.PI) - Math.PI;
-    this.transition = { from: this.camera.position.clone(), to, yaw: targetYaw, pitch: Math.asin(direction.y), elapsed: 0 };
+    const path = findPath(this.camera.position, to, this.boards);
+    if (!path || path[path.length - 1].distanceTo(to) > 0.15) { this.focused = false; this.onSelectionChange(-1); return; }
+    this.path = path;
+    this.nextSegment(targetYaw, Math.asin(direction.y));
+  }
+
+  private walk(position: THREE.Vector3): void {
+    this.focused = false; this.onSelectionChange(-1); this.velocity.set(0, 0, 0);
+    this.path = findPath(this.camera.position, position, this.boards) ?? [];
+    if (this.path.length) this.nextSegment(this.yaw, this.pitch);
+  }
+
+  private nextSegment(yaw: number, pitch: number): void {
+    const to = this.path.shift();
+    if (to) this.transition = { from: this.camera.position.clone(), to, yaw, pitch, elapsed: 0 };
   }
 
   update(delta: number): void {
@@ -116,22 +136,23 @@ export class Navigation {
       const previous = Math.min(t.elapsed / NAVIGATION.focusDuration, 1);
       t.elapsed += dt;
       const progress = Math.min(t.elapsed / NAVIGATION.focusDuration, 1);
-      const ease = (x: number) => x * x * (3 - 2 * x);
+      const ease = (x: number) => 1 - Math.pow(1 - x, 3);
       const fraction = previous === 1 ? 1 : (ease(progress) - ease(previous)) / (1 - ease(previous));
       this.camera.position.lerp(t.to, fraction);
       this.yaw += (t.yaw - this.yaw) * fraction;
       this.pitch += (t.pitch - this.pitch) * fraction;
-      if (progress === 1) this.transition = undefined;
+      if (progress === 1) { this.transition = undefined; if (this.path.length) this.nextSegment(t.yaw, t.pitch); }
     } else if (!this.focused) {
       const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
       const desired = right.multiplyScalar(this.movement.x).addScaledVector(forward, this.movement.z).add(new THREE.Vector3(0, this.movement.y, 0)).multiplyScalar(NAVIGATION.speed);
       if (this.movement.lengthSq()) {
-        this.velocity.add(desired.sub(this.velocity).clampLength(0, NAVIGATION.acceleration * dt));
+        this.velocity.lerp(desired, 1 - Math.exp(-NAVIGATION.acceleration * dt));
       } else {
         this.velocity.multiplyScalar(Math.exp(-NAVIGATION.damping * dt));
       }
-      this.camera.position.addScaledVector(this.velocity, dt);
+      const desiredPosition = this.camera.position.clone().addScaledVector(this.velocity, dt);
+      this.camera.position.copy(safeMove(this.camera.position, desiredPosition, this.boards));
       // 配置範囲は案や作品数で変わるため、固定境界でカメラを引き戻さない。
     }
     this.camera.rotation.order = 'YXZ';
@@ -149,7 +170,7 @@ export class Navigation {
 
 export class NavigationInput {
   private readonly keys = new Set<string>();
-  private pointer?: { id: number; x: number; y: number; startX: number; startY: number; dragged: boolean };
+  private pointer?: { id: number; x: number; y: number; startX: number; startY: number; started: number; dragged: boolean };
   private readonly abort = new AbortController();
   constructor(private readonly canvas: HTMLCanvasElement, private readonly send: (command: Command) => void, private readonly pick: (x: number, y: number) => void) {
     const options = { signal: this.abort.signal };
@@ -163,7 +184,7 @@ export class NavigationInput {
     window.addEventListener('blur', () => { this.keys.clear(); this.move(); this.pointer = undefined; }, options);
     canvas.addEventListener('pointerdown', e => {
       if (this.pointer || e.button !== 0) return;
-      this.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, dragged: false };
+      this.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, started: performance.now(), dragged: false };
       canvas.setPointerCapture(e.pointerId);
     }, options);
     canvas.addEventListener('pointermove', e => {
@@ -177,7 +198,7 @@ export class NavigationInput {
       const p = this.pointer;
       if (!p || p.id !== e.pointerId) return;
       this.pointer = undefined;
-      if (!p.dragged) this.pick(e.clientX, e.clientY);
+      if (!p.dragged && performance.now() - p.started < 600) this.pick(e.clientX, e.clientY);
     }, options);
     canvas.addEventListener('pointercancel', () => { this.pointer = undefined; }, options);
     canvas.addEventListener('lostpointercapture', () => { this.pointer = undefined; }, options);
@@ -186,5 +207,6 @@ export class NavigationInput {
     const has = (key: string) => Number(this.keys.has(key));
     this.send({ type: 'move', x: has('KeyD') - has('KeyA'), y: Number(this.keys.has('KeyE') || this.keys.has('Space')) - Number(this.keys.has('KeyQ') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')), z: has('KeyW') - has('KeyS') });
   }
+  clear(): void { this.keys.clear(); this.move(); this.pointer = undefined; }
   dispose(): void { this.abort.abort(); }
 }

@@ -1,13 +1,11 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 
-export type EnvironmentMode = 'light' | 'dark';
 export type Quality = 'high' | 'standard' | 'low';
 
 // Step 4 検証用の暫定値。初期モードは既存の白箱を維持し、最終決定ではない。
 const MODES = {
-  light: { background: '#eeeeee', floor: '#dedede', particle: '#aab3be', fog: 0.008, ambient: 1.2, directional: 0.6, light: '#ffffff', reflection: 0.5, particles: 0.28 },
-  dark: { background: '#080d19', floor: '#101827', particle: '#c5d9f0', fog: 0.012, ambient: 0.38, directional: 0.35, light: '#b8cbed', reflection: 0.5, particles: 0.7 },
+  light: { background: '#e7eff2', floor: '#e1eaed', particle: '#aab3be', fog: 0.018, ambient: 1.2, directional: 0.6, light: '#ffffff', reflection: 0.5, particles: 0.28 },
 } as const;
 const COUNTS: Record<Quality, number> = { high: 900, standard: 450, low: 120 };
 
@@ -18,16 +16,21 @@ export function selectQuality(dpr: number, cores: number, memory?: number): Qual
 }
 
 export class Environment {
-  private mode: EnvironmentMode = 'light';
   private readonly background = new THREE.Color(MODES.light.background);
   private readonly fog = new THREE.FogExp2(this.background, MODES.light.fog);
   private readonly floorMaterial = new THREE.MeshBasicMaterial({ color: MODES.light.floor });
-  private readonly floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), this.floorMaterial);
-  private readonly reflector = new Reflector(new THREE.PlaneGeometry(40, 40), { textureWidth: 1024, textureHeight: 1024, color: MODES.light.floor });
+  private readonly floor = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), this.floorMaterial);
+  private readonly reflector = new Reflector(new THREE.PlaneGeometry(1200, 1200), { textureWidth: 1024, textureHeight: 1024, color: MODES.light.floor });
   private readonly ambient = new THREE.AmbientLight(MODES.light.light, MODES.light.ambient);
   private readonly directional = new THREE.DirectionalLight(MODES.light.light, MODES.light.directional);
   private readonly particleMaterial = new THREE.PointsMaterial({ color: MODES.light.particle, size: 0.035, transparent: true, opacity: MODES.light.particles, depthWrite: false });
   private readonly particles: THREE.Points;
+  private readonly nearMaterial = new THREE.PointsMaterial({ color: '#ffffff', size: 0.045, transparent: true, opacity: 0.35, depthWrite: false });
+  private readonly nearParticles: THREE.Points;
+  private readonly shadowGeometry = new THREE.PlaneGeometry(3, 2);
+  private readonly shadowMaterial: THREE.MeshBasicMaterial;
+  private readonly shadowTexture: THREE.CanvasTexture;
+  private readonly shadows: THREE.Mesh[] = [];
   private readonly mirrored = new THREE.Group();
   private readonly mirrors: THREE.Mesh[] = [];
   private readonly mirrorMaterials: THREE.MeshBasicMaterial[] = [];
@@ -41,7 +44,7 @@ export class Environment {
     // Reflector の既定の overlay 合成は明るい床で反射が消えるため、床色と反射画像を混ぜる。
     const reflectorMaterial = this.reflector.material as THREE.ShaderMaterial;
     reflectorMaterial.fragmentShader = reflectorMaterial.fragmentShader.replace(
-      'blendOverlay( base.rgb, color )', 'mix( color, base.rgb, 0.7 )',
+      'blendOverlay( base.rgb, color )', 'mix( color, (base.rgb + texture2DProj(tDiffuse, vUv + vec4(0.0015 * vUv.w, 0.0, 0.0, 0.0)).rgb + texture2DProj(tDiffuse, vUv - vec4(0.0015 * vUv.w, 0.0, 0.0, 0.0)).rgb) / 3.0, 0.45 )',
     );
     // 床の範囲だけに鏡像を描き、実際の板による深度遮蔽は維持する。
     this.floorMaterial.stencilWrite = true;
@@ -62,8 +65,32 @@ export class Environment {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(values, 3));
     this.particles = new THREE.Points(geometry, this.particleMaterial);
-    scene.add(this.particles, this.mirrored);
+    const nearGeometry = new THREE.BufferGeometry();
+    const nearValues = new Float32Array(150 * 3);
+    for (let i = 0; i < nearValues.length; i += 3) {
+      nearValues[i] = (random() - 0.5) * 20;
+      nearValues[i + 1] = random() * 7 + 0.1;
+      nearValues[i + 2] = -random() * 60;
+    }
+    nearGeometry.setAttribute('position', new THREE.BufferAttribute(nearValues, 3));
+    this.nearParticles = new THREE.Points(nearGeometry, this.nearMaterial);
+    const shadowCanvas = document.createElement('canvas');
+    shadowCanvas.width = shadowCanvas.height = 128;
+    const shadowContext = shadowCanvas.getContext('2d')!;
+    const gradient = shadowContext.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gradient.addColorStop(0, 'rgba(80,100,110,.32)');
+    gradient.addColorStop(1, 'rgba(80,100,110,0)');
+    shadowContext.fillStyle = gradient;
+    shadowContext.fillRect(0, 0, 128, 128);
+    this.shadowTexture = new THREE.CanvasTexture(shadowCanvas);
+    this.shadowMaterial = new THREE.MeshBasicMaterial({ map: this.shadowTexture, transparent: true, depthWrite: false, opacity: 0.5 });
+    scene.add(this.particles, this.nearParticles, this.mirrored);
     boards.forEach(board => {
+      const shadow = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = 0.015;
+      scene.add(shadow);
+      this.shadows.push(shadow);
       const source = board.material as THREE.MeshBasicMaterial;
       const material = new THREE.MeshBasicMaterial({ map: source.map, side: THREE.DoubleSide, transparent: true, opacity: MODES.light.reflection, depthWrite: false });
       material.stencilWrite = true;
@@ -77,7 +104,6 @@ export class Environment {
     this.setQuality('standard');
   }
 
-  setMode(mode: EnvironmentMode): void { this.mode = mode; }
   setQuality(quality: Quality): void {
     this.quality = quality;
     this.reflector.visible = quality === 'high';
@@ -85,22 +111,14 @@ export class Environment {
     this.floorMaterial.depthWrite = quality !== 'standard';
     this.mirrored.visible = quality === 'standard';
     this.particles.geometry.setDrawRange(0, COUNTS[quality]);
+    this.nearParticles.geometry.setDrawRange(0, quality === 'high' ? 150 : quality === 'standard' ? 80 : 25);
   }
-  update(delta: number, boards: THREE.Mesh[]): void {
-    const target = MODES[this.mode];
-    const t = 1 - Math.exp(-Math.min(delta, 0.1) / 0.65);
-    this.background.lerp(new THREE.Color(target.background), t);
-    this.fog.color.copy(this.background);
-    this.fog.density = THREE.MathUtils.lerp(this.fog.density, target.fog, t);
-    this.floorMaterial.color.lerp(new THREE.Color(target.floor), t);
-    ((this.reflector.material as THREE.ShaderMaterial).uniforms['color'].value as THREE.Color).lerp(new THREE.Color(target.floor), t);
-    this.particleMaterial.color.lerp(new THREE.Color(target.particle), t);
-    this.particleMaterial.opacity = THREE.MathUtils.lerp(this.particleMaterial.opacity, target.particles, t);
-    this.ambient.color.lerp(new THREE.Color(target.light), t);
-    this.directional.color.copy(this.ambient.color);
-    this.ambient.intensity = THREE.MathUtils.lerp(this.ambient.intensity, target.ambient, t);
-    this.directional.intensity = THREE.MathUtils.lerp(this.directional.intensity, target.directional, t);
-    this.mirrorMaterials.forEach(material => material.opacity = THREE.MathUtils.lerp(material.opacity, target.reflection, t));
+  update(boards: THREE.Mesh[]): void {
+    boards.forEach((board, i) => {
+      this.shadows[i].visible = board.visible;
+      this.shadows[i].position.set(board.position.x, 0.015, board.position.z);
+      this.shadows[i].rotation.z = -board.rotation.y;
+    });
     if (this.quality === 'standard') boards.forEach((board, i) => {
       const mirror = this.mirrors[i];
       mirror.visible = board.visible;
@@ -116,6 +134,11 @@ export class Environment {
     this.reflector.dispose();
     this.particles.geometry.dispose();
     this.particleMaterial.dispose();
+    this.nearParticles.geometry.dispose();
+    this.nearMaterial.dispose();
+    this.shadowGeometry.dispose();
+    this.shadowMaterial.dispose();
+    this.shadowTexture.dispose();
     this.mirrorMaterials.forEach(material => material.dispose());
   }
 }
