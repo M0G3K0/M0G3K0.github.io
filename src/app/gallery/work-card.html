@@ -11,7 +11,7 @@
   </div>
 } @else {
   <div class="work-container youtube">
-    <lite-youtube [attr.videoid]="w.youtubeId" playlabel="Play"></lite-youtube>
+    <div #ytSlot></div>
     <div class="caption-container">
       <p class="tag">movie</p>
       <p class="caption">{{ w.caption }}</p>
