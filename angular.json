@@ -36,7 +36,6 @@
               }
             ],
             "styles": [
-              "node_modules/photoswipe/dist/photoswipe.css",
               "node_modules/lite-youtube-embed/src/lite-yt-embed.css",
               "src/styles.css"
             ]

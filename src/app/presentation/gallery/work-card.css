@@ -1,0 +1,105 @@
+/* WorkCard コンポーネント（作品1点）のスタイル */
+
+/* このコンポーネントが使う要素の既定値を明示する
+   （旧 destyle.css が担っていた分のうち、見た目に影響するもの） */
+a {
+  text-decoration: none;
+  color: inherit;
+}
+
+.work-container {
+  position: relative;
+  width: 100%;
+  height: fit-content;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.work-container img {
+  width: 100%;
+  border-radius: 10px;
+  box-shadow: 2px 3px 5px 0px rgb(137 121 121 / 20%);
+  /* リンク内でインライン画像の下にベースライン分の隙間を作らない */
+  vertical-align: bottom;
+  image-rendering: -webkit-optimize-contrast;
+  image-rendering: crisp-edges;
+}
+
+.youtube {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+
+/* lite-youtube は TS から動的に生成するため、カプセル化された通常の
+   セレクタが届かない。ホスト配下に限定してスタイルを当てる */
+:host ::ng-deep .youtube lite-youtube {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  /* 行間はこれまで html の 1.15 前提だったので明示する
+     （タイトル帯 ::before の行ボックスに効く） */
+  line-height: 1.15;
+}
+
+/* lite-youtube が生成する再生ボタンは、フォーム要素の UA 既定
+   （padding 等）を持たないことを明示する */
+:host ::ng-deep .youtube .lyt-playbtn {
+  padding: 0;
+  margin: 0;
+}
+
+.tag {
+  height: fit-content;
+  margin: 0px;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 9999px;
+  min-width: 40px;
+  transition: all 0.1s;
+  text-align: center;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  font-size: 12px;
+  color: var(--color-primary);
+}
+
+.tag::before {
+  content: '#';
+  font-size: 0.95em;
+  margin-right: 0.09em;
+}
+
+.caption-container {
+  letter-spacing: 0.02em;
+  margin-left: 10px;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.caption {
+  color: var(--color-body);
+  font-weight: 500;
+  height: auto;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  font-size: 13px;
+  text-align: left;
+  max-width: 100%;
+  justify-content: flex-start;
+  /* 段落の UA 既定余白を持たないことを明示する */
+  margin: 0;
+}
+
+@media screen and (max-width: 840px) {
+  .caption,
+  .tag {
+    font-size: 10px;
+  }
+}

@@ -1,0 +1,107 @@
+/* Hero コンポーネントのスタイル */
+
+/* このコンポーネントが使う要素の既定値を明示する
+   （旧 destyle.css が担っていた分のうち、見た目に影響するもの） */
+a {
+  text-decoration: none;
+  color: inherit;
+}
+
+img {
+  /* インライン画像の下にベースライン分の隙間を作らない */
+  vertical-align: bottom;
+  image-rendering: -webkit-optimize-contrast;
+  image-rendering: crisp-edges;
+}
+
+/* ヒーロー（旧 TOP セクション＋プロフィールから移した一文と SNS リンク） */
+.hero {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  width: 100%;
+}
+
+.hero .title-container {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.name,
+.about {
+  color: var(--color-primary);
+  font-weight: 700;
+  height: fit-content;
+  letter-spacing: 0.09em;
+  text-align: center;
+  width: auto;
+  max-width: 100%;
+  justify-content: center;
+  line-height: 1;
+  /* 見出しの UA 既定余白を持たないことを明示する */
+  margin: 0;
+}
+
+.name {
+  font-size: 32px;
+}
+
+.about {
+  font-size: 14px;
+}
+
+img.icon {
+  width: 200px;
+  max-width: 100%;
+}
+
+.hero-sentence {
+  /* 文章の基本（旧 .text クラスの指定をこの要素用に明示する） */
+  color: var(--color-body);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+  font-size: 14px;
+  /* 一文用 */
+  text-align: center;
+  margin: 0;
+  width: 100%;
+  max-width: 660px;
+}
+
+@media screen and (max-width: 840px) {
+  .hero-sentence {
+    font-size: 12px;
+  }
+}
+
+.SNS-link {
+  display: flex;
+  gap: 10px;
+}
+
+.SNS-link img {
+  width: 50px;
+}
+
+.SNS-link-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+}
+
+.SNS-link-text {
+  font-size: 11px;
+  font-weight: 600;
+  /* 行間はこれまで html の 1.15 前提だったので明示する */
+  line-height: 1.15;
+  color: var(--color-body);
+  margin: 0;
+  width: fit-content;
+}

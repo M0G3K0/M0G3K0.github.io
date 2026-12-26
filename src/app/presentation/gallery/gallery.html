@@ -1,0 +1,42 @@
+<div class="block">
+  <div class="sentence">
+    <h2 class="title">作品</h2>
+  </div>
+
+  <div class="filters">
+    <input
+      id="radio1"
+      type="radio"
+      name="filter"
+      value=""
+      [checked]="filter() === 'all'"
+      (change)="setFilter('all')"
+    />
+    <label for="radio1" class="text">All</label>
+    <input
+      id="radio2"
+      type="radio"
+      name="filter"
+      value="Illust"
+      [checked]="filter() === 'illust'"
+      (change)="setFilter('illust')"
+    />
+    <label for="radio2" class="text">illust</label>
+    <input
+      id="radio3"
+      type="radio"
+      name="filter"
+      value="Movie"
+      [checked]="filter() === 'movie'"
+      (change)="setFilter('movie')"
+    />
+    <label for="radio3" class="text">movie</label>
+  </div>
+
+  <div id="gallery" class="grid" #grid>
+    <div class="grid-sizer"></div>
+    @for (work of works; track work.caption) {
+      <app-work-card [work]="work" [class.filtered-out]="!isVisible(work)" />
+    }
+  </div>
+</div>

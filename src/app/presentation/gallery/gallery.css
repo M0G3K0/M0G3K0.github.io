@@ -1,0 +1,153 @@
+/* Gallery コンポーネントのスタイル */
+
+/* Masonry のアイテムは絶対配置で通常フローに幅を返さないため、
+   ホスト要素が内容幅まで縮まないよう全幅を明示する */
+:host {
+  width: 100%;
+}
+
+/* 文章スタイル */
+.sentence {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 20px;
+  height: auto;
+  justify-content: flex-start;
+}
+
+.block {
+  display: flex;
+  gap: 25px;
+  justify-content: center;
+  width: 90%;
+  max-width: 1100px;
+  flex-direction: column;
+  align-content: center;
+  align-items: flex-start;
+  margin: auto;
+}
+
+.title {
+  color: var(--color-primary);
+  font-size: 20px;
+  font-weight: 700;
+  height: fit-content;
+  margin: 0px;
+  transition-duration: 160ms;
+  width: auto;
+  max-width: 100%;
+  text-align: left;
+  line-height: 1;
+}
+
+@media screen and (max-width: 840px) {
+  .title {
+    font-size: 16px;
+  }
+}
+
+/* FILTERS */
+
+.filters input[type='radio'] {
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  margin: -1px;
+}
+
+.filters {
+  text-align: center;
+  align-self: center;
+  width: 100%;
+}
+
+.filters * {
+  display: inline-block;
+}
+
+.filters label {
+  padding: 4px 20px;
+  border-radius: 9999px;
+  width: auto;
+  min-width: 60px;
+  cursor: pointer;
+  transition: all 0.1s;
+  text-align: center;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-primary);
+  border: 1px solid var(--color-primary);
+  /* 文章の基本（旧 .text クラスの指定をこの要素用に明示する） */
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 0px 0px 0px 4px;
+}
+
+@media screen and (max-width: 840px) {
+  .filters label {
+    font-size: 12px;
+  }
+}
+
+.filters label::before {
+  content: '#';
+  font-size: 0.95em;
+  margin-right: 0.09em;
+}
+
+.filters input:checked + label {
+  background: var(--color-primary);
+  color: var(--color-bg);
+}
+
+.filters label:hover {
+  background: var(--color-primary);
+  color: var(--color-bg);
+}
+
+/***** works グリッド *****/
+
+/* Masonry（masonry-layout）で旧 Muuri のように隙間なく詰める配置。
+   列幅は旧 CSS グリッドと同じ（4列→950px以下3列→840px以下2列）、
+   横の余白は gutter 10px、縦の余白は各アイテムの margin-bottom 20px */
+.grid {
+  position: relative;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.grid .grid-sizer,
+.grid .item {
+  width: calc((100% - 30px) / 4);
+}
+
+.grid .item {
+  display: block;
+  margin-bottom: 20px;
+  z-index: 1;
+}
+
+.grid .item.filtered-out {
+  display: none;
+}
+
+@media screen and (max-width: 950px) {
+  .grid .grid-sizer,
+  .grid .item {
+    width: calc((100% - 20px) / 3);
+  }
+}
+
+@media screen and (max-width: 840px) {
+  .grid .grid-sizer,
+  .grid .item {
+    width: calc((100% - 10px) / 2);
+  }
+}
