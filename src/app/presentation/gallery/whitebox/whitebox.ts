@@ -2,7 +2,7 @@ import { AfterViewInit, Component, ElementRef, OnDestroy, signal, ViewChild } fr
 import { RouterLink } from '@angular/router';
 import { LAYOUTS, LayoutName } from './layouts';
 import { EnvironmentMode, Quality } from './environment';
-import { WhiteboxEngine } from './whitebox-engine';
+import { WhiteboxEngine, WorkFilter } from './whitebox-engine';
 
 @Component({
   selector: 'app-whitebox',
@@ -16,6 +16,9 @@ import { WhiteboxEngine } from './whitebox-engine';
         <div class="navigation" aria-label="操作検証">
           <label>環境 <select #modeSelect (change)="setMode(modeSelect.value)"><option value="light">白系</option><option value="dark">黒系</option></select></label>
           <label>品質 <select #quality [value]="initialQuality()" (change)="setQuality(quality.value)"><option value="high">High（リアルタイム反射）</option><option value="standard">Standard（疑似反射）</option><option value="low">Low（反射なし）</option></select></label>
+          <label>絞り込み <select #filter (change)="setFilter(filter.value)"><option value="all">All</option><option value="illust">illust</option><option value="movie">movie</option></select></label>
+          <button type="button" (click)="startTour()" [disabled]="touring()">ツアー開始</button>
+          <button type="button" (click)="stopTour()" [disabled]="!touring()">ツアー停止</button>
           <label>配置 <select #layout (change)="setLayout(layout.value)">@for (option of layouts; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
           <button type="button" (click)="resetView()">全体を見る</button>
           <button type="button" (click)="command('previous')">前の作品</button>
@@ -46,6 +49,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly unsupported = signal(false);
   readonly initialQuality = signal<Quality>('standard');
   readonly mode = signal<EnvironmentMode>('light');
+  readonly touring = signal(false);
   readonly layouts = (Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }));
   private engine?: WhiteboxEngine;
 
@@ -58,11 +62,15 @@ export class Whitebox implements AfterViewInit, OnDestroy {
       return;
     }
     this.engine = new WhiteboxEngine(this.container.nativeElement, this.stats!.nativeElement, context, canvas);
+    this.engine.setTourListener(active => this.touring.set(active));
     queueMicrotask(() => this.initialQuality.set(this.engine!.initialQuality));
   }
 
   setMode(value: string): void { if (value === 'light' || value === 'dark') { this.mode.set(value); this.engine?.setMode(value); } }
   setQuality(value: string): void { if (value === 'high' || value === 'standard' || value === 'low') this.engine?.setQuality(value as Quality); }
+  setFilter(value: string): void { if (value === 'all' || value === 'illust' || value === 'movie') this.engine?.setFilter(value as WorkFilter); }
+  startTour(): void { this.engine?.startTour(); }
+  stopTour(): void { this.engine?.stopTour(); }
   setLayout(value: string): void { if (value in LAYOUTS) this.engine?.setLayout(value as LayoutName); }
   resetView(): void { this.engine?.resetView(); }
 

@@ -5,7 +5,7 @@ export const NAVIGATION = {
   speed: 5, acceleration: 12, damping: 3, lookSensitivity: 0.003,
   pitchLimit: 1.25, focusOccupancy: 0.75, focusDuration: 1.2,
   bounds: { minX: -18, maxX: 18, minY: 0.5, maxY: 20, minZ: -18, maxZ: 35 },
-  dragThreshold: 5,
+  dragThreshold: 5, tourDwell: 3,
 } as const;
 
 export type Command =
@@ -19,11 +19,38 @@ export class Navigation {
   private readonly movement = new THREE.Vector3();
   private yaw = 0;
   private pitch = 0;
+  // カメラの選択状態のみ。動画再生状態は Step 7 で別に管理する。
   private selected = -1;
   private transition?: { from: THREE.Vector3; to: THREE.Vector3; yaw: number; pitch: number; elapsed: number };
   private focused = false;
+  private touring = false;
+  private dwell = 0;
+  private onTourChange: (active: boolean) => void = () => {};
 
-  constructor(private readonly camera: THREE.PerspectiveCamera, private readonly boards: THREE.Mesh[]) {
+  setTourListener(listener: (active: boolean) => void): void { this.onTourChange = listener; }
+  isTouring(): boolean { return this.touring; }
+  setBoards(boards: THREE.Mesh[]): void {
+    this.boards = boards;
+    this.selected = -1;
+    this.transition = undefined;
+    this.focused = false;
+  }
+  startTour(): void {
+    if (!this.boards.length) { this.stopTour(); return; }
+    this.touring = true;
+    this.dwell = 0;
+    this.onTourChange(true);
+    this.focus(0);
+  }
+  stopTour(): void {
+    if (!this.touring) return;
+    this.touring = false;
+    this.transition = undefined;
+    this.focused = false;
+    this.onTourChange(false);
+  }
+
+  constructor(private readonly camera: THREE.PerspectiveCamera, private boards: THREE.Mesh[]) {
     const direction = new THREE.Vector3();
     camera.getWorldDirection(direction);
     this.yaw = Math.atan2(-direction.x, -direction.z);
@@ -40,6 +67,7 @@ export class Navigation {
   }
 
   command(command: Command): void {
+    if (command.type !== 'move' || command.x || command.y || command.z) this.stopTour();
     switch (command.type) {
       case 'move':
         this.movement.set(command.x, command.y, command.z).clampLength(0, 1);
@@ -51,8 +79,8 @@ export class Navigation {
         this.pitch = THREE.MathUtils.clamp(this.pitch - command.y * NAVIGATION.lookSensitivity, -NAVIGATION.pitchLimit, NAVIGATION.pitchLimit);
         break;
       case 'focus': this.focus(command.index); break;
-      case 'next': this.focus((this.selected + 1 + this.boards.length) % this.boards.length); break;
-      case 'previous': this.focus((this.selected < 0 ? 0 : this.selected - 1 + this.boards.length) % this.boards.length); break;
+      case 'next': if (this.boards.length) this.focus((this.selected + 1 + this.boards.length) % this.boards.length); break;
+      case 'previous': if (this.boards.length) this.focus((this.selected < 0 ? 0 : this.selected - 1 + this.boards.length) % this.boards.length); break;
       case 'release': this.transition = undefined; this.focused = false; break;
     }
   }
@@ -103,6 +131,14 @@ export class Navigation {
     }
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.set(this.pitch, this.yaw, 0);
+    if (this.touring && !this.transition) {
+      this.dwell += dt;
+      if (this.dwell >= NAVIGATION.tourDwell) {
+        this.dwell = 0;
+        if (this.selected + 1 < this.boards.length) this.focus(this.selected + 1);
+        else this.stopTour();
+      }
+    }
   }
 }
 
