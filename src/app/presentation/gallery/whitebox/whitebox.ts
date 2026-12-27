@@ -16,8 +16,8 @@ import { EdgeFinish } from './board-finish';
         <div #stats class="stats" [hidden]="!debug" aria-label="描画情報">描画を準備中…</div>
         <div class="hud" [class.idle]="idle()" [class.open]="profileOpen()" [class.focused]="position() > 0">
           <header class="hud-header">
-            @if (position()) { <button type="button" class="pill back" (click)="command('release')">← BACK</button> }
             <div class="wordmark">MGK // PORTFOLIO</div>
+            @if (position()) { <button type="button" class="pill back" (click)="command('release')">← BACK</button> }
           </header>
           <div class="map-wrap"><canvas #map width="100" height="100" aria-label="ミニマップ。点は作品、円は現在地"></canvas></div>
           @if (profileOpen()) {
@@ -39,8 +39,8 @@ import { EdgeFinish } from './board-finish';
               }
               @if (!position()) {
                 <button type="button" class="pill" (click)="touring() ? stopTour() : startTour()">{{ touring() ? '■ STOP' : '▶ TOUR' }}</button>
+                <button type="button" class="pill" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()">ABOUT</button>
               }
-              <button type="button" class="pill" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()">ABOUT</button>
             </div>
           </nav>
           <div class="index" aria-live="polite"><span>{{ position() ? (position() < 10 ? '0' + position() : position()) : '—' }}</span> / {{ total() }}@if (position()) { <small>FOCUS</small> }</div>
@@ -74,9 +74,11 @@ import { EdgeFinish } from './board-finish';
     .hud button { color:inherit; font:inherit; letter-spacing:inherit; background:transparent; border:0; min-height:40px; min-width:40px; padding:5px 8px; cursor:pointer; }
     .hud button:hover,.hud button[aria-pressed=true] { text-decoration:underline; text-underline-offset:4px; }
     .hud button:focus-visible,.hud a:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
-    .hud button.pill { color:#2a3338; background:rgba(255,255,255,.42); border:1px solid rgba(42,51,56,.38); border-radius:999px; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); padding:6px 12px; }
-    .hud button.pill:hover { text-decoration:none; background:rgba(255,255,255,.58); }
-    .hud-header { position:absolute; top:20px; left:24px; display:grid; justify-items:start; }
+    .hud button.pill { position:relative; z-index:0; color:#2a3338; background:transparent; border:0; padding:0 11px; }
+    .hud button.pill::before { content:""; position:absolute; z-index:-1; left:0; right:0; top:50%; height:29px; transform:translateY(-50%); border:1px solid rgba(42,51,56,.22); border-radius:5px; background:rgba(255,255,255,.22); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); pointer-events:none; }
+    .hud button.pill:hover { text-decoration:none; }
+    .hud button.pill:hover::before { background:rgba(255,255,255,.36); }
+    .hud-header { position:absolute; top:20px; left:24px; display:grid; justify-items:start; gap:6px; }
     .wordmark { font-size:13px; font-weight:600; letter-spacing:.06em; }
     .back { margin-left:0; }
     .map-wrap { position:absolute; top:20px; right:24px; } .map-wrap canvas { display:block; width:80px; height:80px; }
@@ -96,7 +98,7 @@ import { EdgeFinish } from './board-finish';
     .zoom-controls { display:flex; justify-content:center; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
     .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
-    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .pill { padding:6px 12px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:124px; max-width:65%; } .profile { right:16px; top:80px; } }
+    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:124px; max-width:65%; } .profile { right:16px; top:80px; } }
   `,
 })
 export class Whitebox implements AfterViewInit, OnDestroy {
@@ -135,7 +137,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.engine = new WhiteboxEngine(this.container.nativeElement, this.stats!.nativeElement, context, canvas);
     this.engine.setMap(this.map!.nativeElement);
     this.engine.setTourListener(active => this.touring.set(active));
-    this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); });
+    this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); if (position) this.profileOpen.set(false); });
     this.engine.setZoomListener(() => this.openZoom());
     queueMicrotask(() => this.quality.set(this.engine!.initialQuality));
     window.addEventListener('keydown', event => {
