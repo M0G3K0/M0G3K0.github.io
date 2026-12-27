@@ -85,6 +85,24 @@ describe('depth layout', () => {
       }
     }
   });
+  it('keeps a viewing clearance on at least one face of each board', () => {
+    const placements = winding(sizes, 1.5);
+    placements.forEach((placement, index) => {
+      const clear = ([1, -1] as const).some(side => {
+        const point = {
+          x: placement.x + Math.sin(placement.yaw) * side * 3.5,
+          z: placement.z + Math.cos(placement.yaw) * side * 3.5,
+        };
+        return placements.every((other, otherIndex) => {
+          if (otherIndex === index) return true;
+          const localX = (point.x - other.x) * Math.cos(other.yaw) - (point.z - other.z) * Math.sin(other.yaw);
+          const localZ = (point.x - other.x) * Math.sin(other.yaw) + (point.z - other.z) * Math.cos(other.yaw);
+          return !(Math.abs(localX) < sizes[otherIndex].width / 2 + 0.7 && Math.abs(localZ) < 1.1);
+        });
+      });
+      expect(clear, `board ${index} needs one open viewing face`).toBe(true);
+    });
+  });
   it('orients boards from count, order and aspect within 80 degrees', () => {
     const placements = winding(sizes, 1.5);
     const yaws = placements.map(placement => placement.yaw);

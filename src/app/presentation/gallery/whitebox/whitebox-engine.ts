@@ -6,6 +6,8 @@ import { WORKS } from '../../../domain/works/works';
 import { ILLUST_RATIOS } from './board-sizes';
 import { boardDimensions } from './board-dimensions';
 import { BOARD_THICKNESS, EdgeFinish, backingMaterials, createGlassEdgeMaterial, createMatteBoardMaterial, createMistEnvironmentMap } from './board-finish';
+import { wrapBoards } from './loop-space';
+import { hitsThrough, moveFadeOpacity, sightBlocked } from './board-visibility';
 
 // 配置は画像の実寸比を使い、縦横を引き伸ばさない。
 let illustIndex = 0;
@@ -102,7 +104,7 @@ export class WhiteboxEngine {
             .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.92, 1.0, clamp(artworkHeight, 0.0, 1.0));');
         };
       };
-      const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide });
+      const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, transparent: true, opacity: 1 });
       shadeArtwork(material);
       const board = new THREE.Mesh(geometry, material);
       board.userData['artworkSize'] = { width: height * ratio, height };
@@ -112,7 +114,7 @@ export class WhiteboxEngine {
       backing.position.z = -0.017;
       board.add(backing);
       const backGeometry = new THREE.PlaneGeometry(height * ratio, height);
-      const backMaterial = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide });
+      const backMaterial = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, transparent: true, opacity: 1 });
       shadeArtwork(backMaterial);
       const back = new THREE.Mesh(backGeometry, backMaterial);
       back.rotation.y = Math.PI;
@@ -193,6 +195,8 @@ export class WhiteboxEngine {
       this.activeBoards[i].rotation.set(0, placement.yaw, 0);
     });
     this.scene.updateMatrixWorld(true);
+    wrapBoards(this.activeBoards, this.camera.position);
+    this.scene.updateMatrixWorld(true);
     this.navigation.setBoards(this.activeBoards);
     if (restartTour) this.navigation.startTour();
   }
@@ -209,6 +213,8 @@ export class WhiteboxEngine {
     const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
     const target = this.camera.aspect < 0.8 ? first.position.clone().lerp(next.position, 0.25) : next.position.clone();
     this.navigation.reset(position, target);
+    wrapBoards(this.activeBoards, this.camera.position);
+    this.scene.updateMatrixWorld(true);
   }
 
   command(command: Command): void { if (!this.paused) this.navigation.command(command); }
@@ -229,6 +235,7 @@ export class WhiteboxEngine {
       }
       if (!board) continue;
       const index = this.activeBoards.indexOf(board);
+      if (hitsThrough((board.material as THREE.MeshBasicMaterial).opacity)) continue;
       if (index === this.selected && this.navigation.isFocusSettled()) { this.zoomListener?.(); return; }
       this.command({ type: 'focus', index });
       return;
@@ -255,6 +262,9 @@ export class WhiteboxEngine {
     const delta = this.previousTime ? (time - this.previousTime) / 1000 : 0;
     this.previousTime = time;
     if (!this.paused) this.navigation.update(delta);
+    wrapBoards(this.activeBoards, this.camera.position);
+    this.scene.updateMatrixWorld(true);
+    this.updateBoardVisibility();
     this.environment.update(this.boards, this.camera, this.paused ? 0 : delta);
     this.renderer.render(this.scene, this.camera);
     this.drawMap();
@@ -266,6 +276,24 @@ export class WhiteboxEngine {
       this.frames = 0;
       this.elapsed = 0;
     }
+  }
+
+  private updateBoardVisibility(): void {
+    const hero = this.selected >= 0 ? this.activeBoards[this.selected] : undefined;
+    this.boards.forEach(board => {
+      const focusedHero = board === hero;
+      let opacity = 1;
+      if (hero && !focusedHero && sightBlocked(this.camera.position, hero, board)) opacity = 0;
+      else if (!hero) opacity = moveFadeOpacity(this.camera.position.distanceTo(board.position), false);
+      const faces = [board, board.children.find(child => child.userData['artworkFace'] === 'back')].filter(Boolean) as THREE.Mesh[];
+      faces.forEach(face => {
+        const material = face.material as THREE.MeshBasicMaterial;
+        material.opacity = opacity;
+        material.depthWrite = opacity > 0.98;
+      });
+      const backing = board.children.find(child => !child.userData['artworkFace']);
+      if (backing) backing.visible = opacity > 0.98;
+    });
   }
 
   private drawMap(): void {

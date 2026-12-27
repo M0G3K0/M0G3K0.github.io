@@ -119,5 +119,54 @@ export function winding(sizes: (BoardSize & { id: string })[], gap: number, vari
       yaw: boardYaw(sizes.length, i, size.width / Math.max(size.height, 1e-6)),
     };
   });
-  return settle(placements, sizes, Math.max(gap, 0.9));
+  return ensureViewingClearance(settle(placements, sizes, Math.max(gap, 0.9)), sizes);
+}
+
+const VIEWING_CLEARANCE = 3.5;
+
+function facePoint(placement: Placement, side: 1 | -1, distance: number): { x: number; z: number } {
+  return {
+    x: placement.x + Math.sin(placement.yaw) * side * distance,
+    z: placement.z + Math.cos(placement.yaw) * side * distance,
+  };
+}
+
+function pointBlocked(point: { x: number; z: number }, placements: Placement[], sizes: BoardSize[], skip: number): boolean {
+  return placements.some((placement, index) => {
+    if (index === skip) return false;
+    const localX = (point.x - placement.x) * Math.cos(placement.yaw) - (point.z - placement.z) * Math.sin(placement.yaw);
+    const localZ = (point.x - placement.x) * Math.sin(placement.yaw) + (point.z - placement.z) * Math.cos(placement.yaw);
+    return Math.abs(localX) < sizes[index].width / 2 + 0.7 && Math.abs(localZ) < 1.1;
+  });
+}
+
+function faceClear(placements: Placement[], sizes: BoardSize[], index: number, side: 1 | -1): boolean {
+  return !pointBlocked(facePoint(placements[index], side, VIEWING_CLEARANCE), placements, sizes, index);
+}
+
+/** Keep at least one face of each board open for a viewing distance of about 3.5m. */
+export function ensureViewingClearance(placements: Placement[], sizes: BoardSize[]): Placement[] {
+  const next = placements.map(placement => ({ ...placement }));
+  for (let pass = 0; pass < 24; pass++) {
+    let moved = false;
+    for (let i = 0; i < next.length; i++) {
+      if (faceClear(next, sizes, i, 1) || faceClear(next, sizes, i, -1)) continue;
+      const front = facePoint(next[i], 1, VIEWING_CLEARANCE);
+      let nearest = -1, best = Infinity;
+      for (let j = 0; j < next.length; j++) {
+        if (j === i) continue;
+        const distance = Math.hypot(next[j].x - front.x, next[j].z - front.z);
+        if (distance < best) { best = distance; nearest = j; }
+      }
+      if (nearest < 0) continue;
+      const dx = next[nearest].x - next[i].x || 1;
+      const dz = next[nearest].z - next[i].z || -1;
+      const length = Math.hypot(dx, dz) || 1;
+      next[nearest].x += (dx / length) * 0.7;
+      next[nearest].z += (dz / length) * 0.7;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  return next;
 }

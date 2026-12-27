@@ -132,7 +132,9 @@ describe('Navigation', () => {
     const goal = focusPosition(camera, board, 0.58, 0.70);
     const blocker = new THREE.Mesh(new THREE.PlaneGeometry(100, 2));
     blocker.position.set(0, 1.25, goal.z); blocker.updateMatrixWorld();
-    navigation.setBoards([board, blocker]);
+    const backBlocker = new THREE.Mesh(new THREE.PlaneGeometry(100, 2));
+    backBlocker.position.set(0, 1.25, -goal.z); backBlocker.updateMatrixWorld();
+    navigation.setBoards([board, blocker, backBlocker]);
     const seen: number[] = []; navigation.setSelectionListener(i => seen.push(i));
     navigation.command({ type: 'focus', index: 0 });
     expect(seen.at(-1)).toBe(-1);
@@ -200,6 +202,21 @@ describe('Navigation', () => {
     navigation.command({ type: 'focus', index: 0 });
     navigation.setBoards([board]);
     expect(changes).toEqual([0, -1, 0, -1]);
+  });
+
+  it('chooses the unobstructed face when the nearer face has another board in front', () => {
+    const { camera, board, navigation } = setup();
+    const blocker = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    blocker.userData['artworkSize'] = { width: 2, height: 2 };
+    blocker.position.set(0, 1.25, 2.2);
+    blocker.updateMatrixWorld();
+    navigation.setBoards([board, blocker]);
+    camera.position.set(0, 1.65, 8);
+    camera.lookAt(0, 1.25, 0);
+    navigation.reset(camera.position.clone(), new THREE.Vector3(0, 1.25, 0));
+    navigation.command({ type: 'focus', index: 0 });
+    for (let i = 0; i < 120; i++) navigation.update(0.02);
+    expect(camera.position.z).toBeLessThan(board.position.z);
   });
 
   it('focuses the nearer back face without wrapping to the front', () => {
