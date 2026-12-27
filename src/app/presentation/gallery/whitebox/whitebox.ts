@@ -74,8 +74,8 @@ import { EdgeFinish } from './board-finish';
     .hud button { color:inherit; font:inherit; letter-spacing:inherit; background:transparent; border:0; min-height:40px; min-width:40px; padding:5px 8px; cursor:pointer; }
     .hud button:hover,.hud button[aria-pressed=true] { text-decoration:underline; text-underline-offset:4px; }
     .hud button:focus-visible,.hud a:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
-    .pill { color:#2a3338; background:rgba(255,255,255,.42); border:1px solid rgba(42,51,56,.38); border-radius:999px; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); padding:6px 12px; }
-    .pill:hover { text-decoration:none; background:rgba(255,255,255,.58); }
+    .hud button.pill { color:#2a3338; background:rgba(255,255,255,.42); border:1px solid rgba(42,51,56,.38); border-radius:999px; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); padding:6px 12px; }
+    .hud button.pill:hover { text-decoration:none; background:rgba(255,255,255,.58); }
     .hud-header { position:absolute; top:20px; left:24px; display:grid; justify-items:start; }
     .wordmark { font-size:13px; font-weight:600; letter-spacing:.06em; }
     .back { margin-left:0; }
