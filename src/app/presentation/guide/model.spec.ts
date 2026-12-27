@@ -46,10 +46,16 @@ describe('guide shape', () => {
 
   it('measures 1.2–1.3 heads excluding ears and tail', () => {
     const context = Object.fromEntries(
-      ['fillRect', 'beginPath', 'ellipse', 'fill', 'moveTo', 'lineTo', 'closePath'].map((name) => [
-        name,
-        () => {},
-      ]),
+      [
+        'fillRect',
+        'beginPath',
+        'ellipse',
+        'fill',
+        'moveTo',
+        'lineTo',
+        'closePath',
+        'bezierCurveTo',
+      ].map((name) => [name, () => {}]),
     );
     const mock = vi
       .spyOn(HTMLCanvasElement.prototype, 'getContext')

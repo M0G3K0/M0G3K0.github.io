@@ -3,22 +3,22 @@ import * as T from 'three';
 // Preview units. Head count uses the head itself, excluding ears and tail.
 export const GUIDE = {
   headFaces: 14,
-  headHalfSize: [1.02, 0.8, 0.68],
-  bodyRadius: 0.2,
-  bodyHeight: 0.32,
-  bodyY: -1.0,
-  eyeY: 0.71,
-  browY: 0.61,
-  noseY: 0.83,
+  headHalfSize: [0.93, 0.72, 0.62],
+  bodyRadius: 0.25,
+  bodyHeight: 0.4,
+  bodyY: -0.84,
+  eyeY: 0.66,
+  browY: 0.53,
+  noseY: 0.8,
   eyeSpacing: 0.2,
-  eyeRadius: 0.022,
+  eyeRadius: 0.025,
   textureSize: 128,
   floatHeight: 0.65,
-  earHeight: 0.32,
+  earHeight: 0.28,
   earWidth: 0.43,
-  limbLength: 0.17,
-  footLength: 0.13,
-  headTilt: 0.035,
+  limbLength: 0.18,
+  footLength: 0.16,
+  headTilt: -0.045,
   tailRadius: 0.16,
   tailSegments: 12,
   tailSides: 6,
@@ -107,7 +107,7 @@ export function createHeadGeometry(): T.BufferGeometry {
   // Frontal projection preserves the painted shapes on the coarse surface.
   // The rear half uses the plain orange material, so the face never repeats.
   const rawUv = scaled.map((p) => [
-    0.5 + (p.x / (2 * GUIDE.headHalfSize[0])) * 0.38,
+    0.5 + p.x / (2 * GUIDE.headHalfSize[0]),
     p.y / (2 * GUIDE.headHalfSize[1]) + 0.5,
   ]);
   const expanded = geometry.toNonIndexed();
@@ -141,7 +141,7 @@ export function createGuide(): T.Group {
     return mesh;
   };
   const canvas = document.createElement('canvas');
-  canvas.width = GUIDE.textureSize * 2;
+  canvas.width = GUIDE.textureSize;
   canvas.height = GUIDE.textureSize;
   const c = canvas.getContext('2d')!;
   c.fillStyle = '#ef914f';
@@ -150,9 +150,9 @@ export function createGuide(): T.Group {
     c.fillStyle = color;
     c.beginPath();
     c.ellipse(
-      (0.5 + (x - 0.5) * 0.38) * canvas.width,
+      x * canvas.width,
       y * canvas.height,
-      rx * 0.38 * canvas.width,
+      rx * canvas.width,
       ry * canvas.height,
       rotation,
       0,
@@ -160,16 +160,49 @@ export function createGuide(): T.Group {
     );
     c.fill();
   };
-  c.filter = 'blur(0.45px)';
+  // White cheek stripes follow the sides; they do not form a moustache.
+  c.filter = 'blur(0.25px)';
+  const cheek = (side: number) => {
+    const x = (u: number) => (0.5 + side * (u - 0.5)) * canvas.width;
+    const y = (v: number) => v * canvas.height;
+    c.fillStyle = '#f5d9c7';
+    c.beginPath();
+    c.moveTo(x(0.23), y(0.65));
+    c.bezierCurveTo(x(0.12), y(0.71), x(0.13), y(0.84), x(0.24), y(0.93));
+    c.lineTo(x(0.32), y(0.9));
+    c.bezierCurveTo(x(0.25), y(0.81), x(0.24), y(0.73), x(0.27), y(0.67));
+    c.closePath();
+    c.fill();
+  };
   for (const side of [-1, 1]) {
-    ellipse(0.5 + side * 0.29, 0.8, 0.14, 0.115, '#f5d9c7', -side * 0.2);
-    ellipse(0.5 + side * GUIDE.eyeSpacing, GUIDE.browY, 0.052, 0.033, '#f5d9c7', side * 0.08);
+    cheek(side);
+    ellipse(0.5 + side * GUIDE.eyeSpacing, GUIDE.browY, 0.047, 0.06, '#f5d9c7', side * 0.1);
   }
-  ellipse(0.5, 0.85, 0.17, 0.072, '#f5d9c7');
-  c.filter = 'blur(0.3px)';
+  ellipse(0.5, 0.84, 0.105, 0.06, '#f5d9c7');
+  c.filter = 'blur(0.15px)';
   for (const side of [-1, 1])
-    ellipse(0.5 + side * GUIDE.eyeSpacing, GUIDE.eyeY, GUIDE.eyeRadius, 0.023, '#302724');
+    ellipse(
+      0.5 + side * GUIDE.eyeSpacing,
+      GUIDE.eyeY,
+      GUIDE.eyeRadius,
+      0.034,
+      '#302724',
+      -side * 0.08,
+    );
   ellipse(0.5, GUIDE.noseY, 0.022, 0.014, '#302724');
+  // A tiny deterministic pigment variation, rather than a glossy material.
+  c.filter = 'none';
+  c.globalAlpha = 0.012;
+  let pigmentSeed = 71839;
+  for (let y = 0; y < canvas.height; y++)
+    for (let x = 0; x < canvas.width; x++) {
+      pigmentSeed ^= pigmentSeed << 13;
+      pigmentSeed ^= pigmentSeed >>> 17;
+      pigmentSeed ^= pigmentSeed << 5;
+      c.fillStyle = (pigmentSeed >>> 0) % 2 === 0 ? '#ffffff' : '#3d2820';
+      c.fillRect(x, y, 1, 1);
+    }
+  c.globalAlpha = 1;
   const texture = new T.CanvasTexture(canvas);
   texture.colorSpace = T.SRGBColorSpace;
   texture.wrapS = T.RepeatWrapping;
@@ -184,7 +217,7 @@ export function createGuide(): T.Group {
   head.name = 'head';
   head.rotation.z = GUIDE.headTilt;
   const body = add(
-    new T.CylinderGeometry(GUIDE.bodyRadius * 0.8, GUIDE.bodyRadius, GUIDE.bodyHeight, 7),
+    new T.CylinderGeometry(GUIDE.bodyRadius * 0.58, GUIDE.bodyRadius, GUIDE.bodyHeight, 7),
     brown,
     0,
     GUIDE.bodyY,
@@ -196,22 +229,22 @@ export function createGuide(): T.Group {
     const arm = add(
       new T.CylinderGeometry(0.065, 0.065, GUIDE.limbLength, 6),
       brown,
-      side * 0.25,
-      side < 0 ? -0.95 : -0.97,
+      side * 0.26,
+      side < 0 ? -0.8 : -0.83,
       0.015,
     );
     arm.name = 'arm';
-    arm.rotation.z = side < 0 ? -0.42 : 0.2;
+    arm.rotation.z = side < 0 ? -0.6 : 0.48;
     arm.rotation.x = side < 0 ? 0.08 : -0.12;
     const foot = add(
       new T.CylinderGeometry(0.066, 0.066, GUIDE.footLength, 6),
       brown,
-      side * 0.11,
-      side < 0 ? -1.18 : -1.155,
-      0.035,
+      side * 0.15,
+      side < 0 ? -1.025 : -1.005,
+      0.17,
     );
     foot.name = 'foot';
-    foot.rotation.x = side < 0 ? -0.3 : -0.12;
+    foot.rotation.x = side < 0 ? 0.95 : 1.12;
     foot.rotation.z = side * 0.12;
     // A single triangular pyramid, with the inner-ear mark painted on its front.
     const w = GUIDE.earWidth / 2,
@@ -245,18 +278,18 @@ export function createGuide(): T.Group {
     const ear = add(
       earGeometry,
       [new T.MeshLambertMaterial({ map: et }), orange],
-      side * 0.64,
-      0.72,
+      side * 0.61,
+      0.6,
       -0.04,
     );
     ear.name = 'ear';
     ear.rotation.z = -side * 0.12;
   }
   const curve = new T.CatmullRomCurve3([
-    new T.Vector3(0, -0.93, -0.17),
-    new T.Vector3(0.38, -1.01, -0.39),
-    new T.Vector3(0.78, -0.88, -0.52),
-    new T.Vector3(0.96, -0.6, -0.53),
+    new T.Vector3(0, -0.84, -0.12),
+    new T.Vector3(0.38, -0.96, -0.33),
+    new T.Vector3(0.78, -0.78, -0.4),
+    new T.Vector3(0.94, -0.36, -0.4),
   ]);
   const tailGeometry = new T.TubeGeometry(
     curve,

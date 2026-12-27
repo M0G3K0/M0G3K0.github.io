@@ -11,7 +11,8 @@ import { createGuide, GUIDE } from './model';
     <div #view class="view"></div>
     <nav>
       <button (click)="angle('front')">正面</button><button (click)="angle('side')">側面</button
-      ><button (click)="angle('three')">斜め</button>
+      ><button (click)="angle('three')">斜め</button
+      ><button (click)="angle('small')">小さく</button>
     </nav>
     <p>形の調整値は model.ts の GUIDE。ドラッグで回転。</p>
   </main>`,
@@ -117,7 +118,7 @@ export class GuidePreview implements AfterViewInit, OnDestroy {
   angle(view: string): void {
     if (!this.model) return;
     this.model.rotation.y = view === 'side' ? Math.PI / 2 : view === 'three' ? -0.6 : 0;
-    this.camera.position.set(0, 2.0, 7.2);
+    this.camera.position.set(0, 2.0, view === 'small' ? 20 : 7.2);
     this.camera.lookAt(0, 1.65, 0);
   }
   ngOnDestroy(): void {
