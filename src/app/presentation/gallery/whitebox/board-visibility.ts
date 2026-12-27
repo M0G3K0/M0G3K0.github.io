@@ -16,6 +16,16 @@ export function moveFadeOpacity(distance: number, focusedHero: boolean): number 
   return 1 - smooth(Math.min(1, Math.max(0, t)));
 }
 
+/** Distance from the camera to the nearest point on the artwork rectangle. */
+export function boardSurfaceDistance(camera: THREE.Vector3, board: THREE.Mesh): number {
+  board.updateMatrixWorld();
+  const local = board.worldToLocal(camera.clone());
+  const { width, height } = boardDimensions(board);
+  const dx = Math.max(0, Math.abs(local.x) - width / 2);
+  const dy = Math.max(0, Math.abs(local.y) - height / 2);
+  return Math.hypot(dx, dy, local.z);
+}
+
 export function hitsThrough(opacity: number): boolean {
   return opacity < 0.95;
 }

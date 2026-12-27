@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { faceIsClear, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
+import { boardSurfaceDistance, faceIsClear, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 
 describe('board visibility', () => {
   it('fades nearby boards to zero while moving and leaves the focused hero opaque', () => {
@@ -13,6 +13,16 @@ describe('board visibility', () => {
     expect(hitsThrough(0)).toBe(true);
     expect(hitsThrough(0.15)).toBe(true);
     expect(hitsThrough(1)).toBe(false);
+  });
+  it('measures proximity to a wide board from its surface, not its center', () => {
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(4, 2));
+    board.userData['artworkSize'] = { width: 4, height: 2 };
+    board.position.set(0, 1.35, 0);
+    board.updateMatrixWorld();
+    const beside = new THREE.Vector3(1.8, 1.65, 0.5);
+    expect(board.position.distanceTo(beside)).toBeGreaterThan(VIEWING.fadeStart);
+    expect(boardSurfaceDistance(beside, board)).toBeLessThan(VIEWING.fadeStart);
+    expect(moveFadeOpacity(boardSurfaceDistance(beside, board), false)).toBeLessThan(1);
   });
   it('detects a clear viewing face and a board on the focus sightline', () => {
     const hero = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));

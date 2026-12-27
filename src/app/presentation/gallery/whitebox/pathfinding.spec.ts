@@ -16,6 +16,13 @@ describe('floor movement', () => {
     expect(stop.z).toBeGreaterThan(0.42);
     expect(safeMove(start, new THREE.Vector3(900, 1.65, 4), []).x).toBeLessThanOrEqual(500);
   });
+  it('walks through a board once it is marked pass-through', () => {
+    board.userData['passThrough'] = true;
+    const start = new THREE.Vector3(0, 1.65, 1);
+    const through = safeMove(start, new THREE.Vector3(0, 1.65, -1), [board]);
+    expect(through.z).toBeCloseTo(-1, 5);
+    board.userData['passThrough'] = false;
+  });
   it('routes around a board or stops before it', () => {
     const start = new THREE.Vector3(0, 1.65, 4);
     const end = new THREE.Vector3(0, 1.65, -4);

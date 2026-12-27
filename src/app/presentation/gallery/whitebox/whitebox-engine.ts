@@ -7,7 +7,7 @@ import { ILLUST_RATIOS } from './board-sizes';
 import { boardDimensions } from './board-dimensions';
 import { BOARD_THICKNESS, EdgeFinish, backingMaterials, createGlassEdgeMaterial, createMatteBoardMaterial, createMistEnvironmentMap } from './board-finish';
 import { wrapBoards } from './loop-space';
-import { hitsThrough, moveFadeOpacity, sightBlocked } from './board-visibility';
+import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 
 // 配置は画像の実寸比を使い、縦横を引き伸ばさない。
 let illustIndex = 0;
@@ -261,7 +261,11 @@ export class WhiteboxEngine {
   private render(time: number): void {
     const delta = this.previousTime ? (time - this.previousTime) / 1000 : 0;
     this.previousTime = time;
-    if (!this.paused) this.navigation.update(delta);
+    if (!this.paused) {
+      this.scene.updateMatrixWorld(true);
+      this.updateBoardVisibility();
+      this.navigation.update(delta);
+    }
     wrapBoards(this.activeBoards, this.camera.position);
     this.scene.updateMatrixWorld(true);
     this.updateBoardVisibility();
@@ -284,7 +288,7 @@ export class WhiteboxEngine {
       const focusedHero = board === hero;
       let opacity = 1;
       if (hero && !focusedHero && sightBlocked(this.camera.position, hero, board)) opacity = 0;
-      else if (!hero) opacity = moveFadeOpacity(this.camera.position.distanceTo(board.position), false);
+      else if (!hero) opacity = moveFadeOpacity(boardSurfaceDistance(this.camera.position, board), false);
       const faces = [board, board.children.find(child => child.userData['artworkFace'] === 'back')].filter(Boolean) as THREE.Mesh[];
       faces.forEach(face => {
         const material = face.material as THREE.MeshBasicMaterial;
@@ -293,7 +297,9 @@ export class WhiteboxEngine {
       });
       const backing = board.children.find(child => !child.userData['artworkFace']);
       if (backing) backing.visible = opacity > 0.98;
-      board.userData['passThrough'] = opacity < 0.95;
+      board.userData['passThrough'] = hero
+        ? opacity < 0.95
+        : boardSurfaceDistance(this.camera.position, board) < VIEWING.fadeStart;
     });
   }
 
