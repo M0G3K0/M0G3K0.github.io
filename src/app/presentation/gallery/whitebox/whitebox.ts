@@ -9,7 +9,7 @@ import { EdgeFinish } from './board-finish';
   selector: 'app-whitebox',
   imports: [RouterLink],
   template: `
-    <main #container class="whitebox" (pointermove)="wake()" (pointerdown)="wake()" (keydown)="wake()" aria-label="3Dギャラリー">
+    <main #container class="whitebox" (pointermove)="wake()" (pointerdown)="engage()" (keydown)="engage()" aria-label="3Dギャラリー">
       @if (unsupported()) {
         <div class="fallback"><p>この環境では WebGL2 を利用できません。</p><a routerLink="/">現行ギャラリーへ</a></div>
       } @else {
@@ -43,7 +43,7 @@ import { EdgeFinish } from './board-finish';
               <button type="button" class="pill" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()">ABOUT</button>
             </div>
           </nav>
-          <div class="index" aria-live="polite"><span>{{ position() ? (position() < 10 ? '0' + position() : position()) : '—' }}</span> / {{ total() }}<small>{{ position() ? 'FOCUS' : 'ENTRANCE' }}</small></div>
+          <div class="index" aria-live="polite"><span>{{ position() ? (position() < 10 ? '0' + position() : position()) : '—' }}</span> / {{ total() }}@if (position()) { <small>FOCUS</small> }</div>
         </div>
         @if (zoomUrl()) {
           <div class="zoom" role="dialog" aria-modal="true" aria-label="画像の拡大">
@@ -139,7 +139,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.engine.setZoomListener(() => this.openZoom());
     queueMicrotask(() => this.quality.set(this.engine!.initialQuality));
     window.addEventListener('keydown', event => {
-      this.wake();
+      this.engage();
       if (event.key === 'Escape' && this.zoomUrl()) this.closeZoom();
       if (event.key === 'Enter' && this.position() && !this.zoomUrl()) {
         if (event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|BUTTON|A|SELECT)$/.test(event.target.tagName)) return;
@@ -147,9 +147,10 @@ export class Whitebox implements AfterViewInit, OnDestroy {
         this.openZoom();
       }
     }, { signal: this.activity.signal });
-    this.wake();
   }
-  wake(): void { this.idle.set(false); clearTimeout(this.timer); this.timer = setTimeout(() => this.idle.set(true), 4000); }
+  private engaged = false;
+  engage(): void { this.engaged = true; this.wake(); }
+  wake(): void { if (!this.engaged) return; this.idle.set(false); clearTimeout(this.timer); this.timer = setTimeout(() => this.idle.set(true), 4000); }
   setQuality(value: string): void { if (value === 'high' || value === 'standard' || value === 'low') { this.quality.set(value); this.engine?.setQuality(value); } }
   setEdgeFinish(value: string): void { if (value === 'glass' || value === 'matte') { this.edgeFinish.set(value); this.engine?.setEdgeFinish(value); } }
   setLayout(value: string): void { if (value === 'winding' || value in LAYOUTS) { this.layout.set(value as LayoutName | 'winding'); this.engine?.setLayout(value as LayoutName | 'winding'); } }
