@@ -34,14 +34,29 @@ describe('depth layout', () => {
   let illustration = 0;
   const widths = WORKS.map(work => 2 * (work.type === 'movie' ? 16 / 9 : ILLUST_RATIOS[illustration++]));
   const sizes = widths.map((width, i) => ({ id: WORKS[i].image ?? WORKS[i].youtubeId ?? String(i), width, height: 2 }));
-  it('is deterministic and supports 0, 3 and 30 works', () => {
+  it('is deterministic and supports 0, 3, 9, 17 and 30 works', () => {
     expect(winding(sizes, 1.5)).toEqual(winding(sizes, 1.5));
-    for (const count of [0, 3, 30]) {
-      const works = Array.from({length: count}, (_, i) => ({id: String(i), width: 2, height: 2}));
+    for (const count of [0, 3, 9, 17, 30]) {
+      const works = Array.from({length: count}, (_, i) => ({id: `dummy-${count}-${i}`, width: 2 * (i % 3 === 0 ? 1.7 : i % 3 === 1 ? 0.8 : 1.2), height: 2}));
       const layout = winding(works, 1.5);
       expect(layout).toHaveLength(count);
       expect(layout.every(p => Object.values(p).every(Number.isFinite))).toBe(true);
+      expect(winding(works, 1.5)).toEqual(layout);
+      for (let i = 0; i < layout.length; i++) for (let j = i + 1; j < layout.length; j++) {
+        expect(Math.hypot(layout[i].x - layout[j].x, layout[i].z - layout[j].z)).toBeGreaterThanOrEqual((works[i].width + works[j].width) / 2 + 0.9);
+      }
     }
+  });
+  it('keeps the same rule when the exhibition ids change', () => {
+    const renamed = sizes.map((size, i) => ({ ...size, id: `other-${i}` }));
+    const original = winding(sizes, 1.5);
+    const shifted = winding(renamed, 1.5);
+    expect(shifted).toHaveLength(original.length);
+    expect(shifted).not.toEqual(original);
+    shifted.forEach((placement, i) => {
+      expect(Math.abs(placement.x - original[i].x)).toBeLessThan(0.3);
+      expect(Math.abs(placement.z - original[i].z)).toBeLessThan(0.2);
+    });
   });
   it('keeps boards separated for each filter', () => {
     for (const filter of ['all', 'illust', 'movie'] as const) {

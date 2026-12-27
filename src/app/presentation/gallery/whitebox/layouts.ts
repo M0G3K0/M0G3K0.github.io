@@ -24,17 +24,23 @@ const spiral: Layout = (sizes, gap) => {
 export const LAYOUTS = { rows: { label: 'A: 列配置', place: rows }, arc: { label: 'B: 円弧配置', place: arc }, circles: { label: 'C: 同心円配置', place: circles }, spiral: { label: 'D: 螺旋配置', place: spiral } } satisfies Record<string, { label: string; place: Layout }>;
 export type LayoutName = keyof typeof LAYOUTS;
 
-const EXHIBITION_IDS = [
-  'img/rin01.jpg', 'img/mizuki01.jpg', 'img/rei01.jpg', 'img/napoli02.jpg', 'img/kaworu01.jpg',
-  'vnPYA9OejwE', 'img/nico.jpg', 'img/SP.jpg', 'img/200_voting.jpg', '3cB3e12_n1o',
-  'img/rantan.jpg', 'img/minecraft01.jpg', 'q9XqaENFPHQ',
-] as const;
-// 手前のまとまりと、左右へ広がる奥の層。13点の展示で背景の段差を作る。
-const EXHIBITION_SPOTS: ReadonlyArray<readonly [number, number]> = [
-  [5.42, -4.20], [2.57, -13.26], [-19.20, -29.40], [4.71, -47.62], [-11.50, -22.53],
-  [10.06, -23.18], [18.61, -21.31], [-13.40, -34.80], [1.69, -23.74],
-  [25.73, -40.22], [-6.50, -44.00], [-4.33, -31.68], [-31.50, -54.00],
-];
+// 入口の二点と、左右の奥行き列。数値は点数に依存しない共通の規則。
+const DEPTH_RULE = {
+  frontX: 5.0,
+  secondX: 2.2,
+  frontZ: -4.2,
+  bank: 6.4,
+  sideStep: 6.4,
+  depth: 3.4,
+  depthRamp: 0.28,
+  depthRampLimit: 8,
+  depthWidth: 0.15,
+  sideWidth: 0.12,
+  jitterX: 0.10,
+  jitterZ: 0.05,
+  jitterY: 0.04,
+  yaw: Math.PI / 90,
+} as const;
 
 const noise = (id: string, salt: number, variation: number): number => {
   let hash = (2166136261 ^ salt) >>> 0;
@@ -61,35 +67,30 @@ function settle(placements: Placement[], sizes: BoardSize[], gap: number): Place
   return next;
 }
 
-function generatedField(sizes: (BoardSize & { id: string })[], gap: number, variation: number): Placement[] {
-  const n = sizes.length;
-  const placements = sizes.map((size, i) => {
-    const rear = n > 2 && i >= n - 2;
-    const depth = rear ? n + 1 : i;
-    const side = i === 0 ? 0 : i % 2 === 0 ? 1 : -1;
-    return {
-      x: side * (1.4 + depth * 1.05) + noise(size.id, 23, variation) * 0.35,
-      y: 1.35 + noise(size.id, 31, variation) * 0.06,
-      z: -6.2 - depth * 3.6 + noise(size.id, 17, variation) * 0.25,
-      yaw: noise(size.id, 41, variation) * Math.PI / 48,
-    };
-  });
-  return settle(placements, sizes, Math.max(gap, 0.9));
-}
-
-// 奥行きの段差を持つ配置。各作品の ID による揺らぎは絞り込み後も再現できる。
+// 点数・縦横比・順番から位置を決め、ゆらぎは作品 ID から決める。
 export function winding(sizes: (BoardSize & { id: string })[], gap: number, variation = 1): Placement[] {
   if (!sizes.length) return [];
-  const exhibition = sizes.length === EXHIBITION_IDS.length && sizes.every((size, i) => size.id === EXHIBITION_IDS[i]);
-  if (!exhibition) return generatedField(sizes, gap, variation);
+  let z = DEPTH_RULE.frontZ;
+  let rightRank = 0;
+  let leftRank = 0;
   const placements = sizes.map((size, i) => {
-    const [x, z] = EXHIBITION_SPOTS[i];
-    return {
-      x: x + noise(size.id, 23, variation) * 0.04,
-      y: 1.35 + noise(size.id, 31, variation) * 0.04,
-      z: z + noise(size.id, 17, variation) * 0.04,
-      yaw: 0,
+    let x: number = DEPTH_RULE.frontX;
+    if (i === 1) x = DEPTH_RULE.secondX;
+    else if (i > 1 && i % 2 === 0) {
+      x = DEPTH_RULE.bank + rightRank * DEPTH_RULE.sideStep + size.width * DEPTH_RULE.sideWidth;
+      rightRank++;
+    } else if (i > 1) {
+      x = -(DEPTH_RULE.bank + leftRank * DEPTH_RULE.sideStep + size.width * DEPTH_RULE.sideWidth);
+      leftRank++;
+    }
+    const placement = {
+      x: x + noise(size.id, 23, variation) * DEPTH_RULE.jitterX,
+      y: 1.35 + noise(size.id, 31, variation) * DEPTH_RULE.jitterY,
+      z: z + noise(size.id, 17, variation) * DEPTH_RULE.jitterZ,
+      yaw: noise(size.id, 41, variation) * DEPTH_RULE.yaw,
     };
+    z -= DEPTH_RULE.depth + Math.min(i, DEPTH_RULE.depthRampLimit) * DEPTH_RULE.depthRamp + size.width * DEPTH_RULE.depthWidth;
+    return placement;
   });
   return settle(placements, sizes, Math.max(gap, 0.9));
 }
