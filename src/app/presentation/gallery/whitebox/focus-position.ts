@@ -19,7 +19,11 @@ export function focusPosition(camera: THREE.PerspectiveCamera, board: THREE.Mesh
     return (Math.max(...xs) - Math.min(...xs)) / 2 <= widthLimit
       && (Math.max(...ys) - Math.min(...ys)) / 2 <= heightLimit;
   };
-  let low = 0.1, high = 100;
+  // 正対の式を出発点とし、目線と作品中心の高低差は四隅の投影で補正する。
+  const tangent = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  const estimate = Math.max(height / (2 * tangent * heightLimit), width / (2 * tangent * camera.aspect * widthLimit));
+  let low = 0.1, high = Math.max(estimate, low * 2);
+  while (!fits(high)) high *= 2;
   for (let i = 0; i < 30; i++) {
     const mid = (low + high) / 2;
     if (fits(mid)) high = mid; else low = mid;

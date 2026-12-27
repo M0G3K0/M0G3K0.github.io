@@ -169,7 +169,7 @@ export class WhiteboxEngine {
     }
     position.y = 1.65;
     const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
-    const target = this.camera.aspect < 0.8 ? first.position.clone().lerp(next.position, 0.7) : next.position.clone();
+    const target = this.camera.aspect < 0.8 ? first.position.clone().lerp(next.position, 0.25) : next.position.clone();
     this.navigation.reset(position, target);
   }
 
