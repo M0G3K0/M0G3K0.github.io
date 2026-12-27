@@ -245,7 +245,6 @@ export class WhiteboxEngine {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.strokeStyle = ctx.fillStyle = '#222222';
     ctx.lineWidth = 1;
-    ctx.strokeRect(0.5, 0.5, canvas.width - 1, canvas.height - 1);
     points.forEach((p, i) => {
       ctx.beginPath(); ctx.arc(x(p.x), y(p.z), i === this.selected ? 4 : 2, 0, Math.PI * 2);
       if (i === this.selected) ctx.stroke(); else ctx.fill();
