@@ -6,7 +6,7 @@ import { createGuide, GUIDE } from './model';
   selector: 'app-guide-preview',
   template: `<main>
     <header>
-      <strong>MGK / GUIDE · SHAPE STUDY</strong><span>14面の頭・表面の眉斑と目・仮の色</span>
+      <strong>MGK / GUIDE · SHAPE STUDY</strong><span>13面の頭・表面の眉斑と目・仮の色</span>
     </header>
     <div #view class="view"></div>
     <nav>
@@ -73,12 +73,14 @@ export class GuidePreview implements AfterViewInit, OnDestroy {
     this.renderer = new T.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     this.renderer.setClearColor('#e9e5df');
+    this.renderer.toneMapping = T.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.25;
     this.view.nativeElement.appendChild(this.renderer.domElement);
     this.model = createGuide();
     this.scene.add(this.model);
-    this.scene.add(new T.AmbientLight('#ffffff', GUIDE.ambient));
+    this.scene.add(new T.HemisphereLight('#ffffff', '#c7c6c1', GUIDE.ambient));
     const light = new T.DirectionalLight('#fff8f1', GUIDE.directional);
-    light.position.set(-3, 6, 5);
+    light.position.set(-3, 5, 6);
     this.scene.add(light);
     this.resize = new ResizeObserver(() => {
       let e = this.view.nativeElement;

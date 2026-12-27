@@ -1,347 +1,238 @@
 import * as T from 'three';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 
-// Preview units. Head count uses the head itself, excluding ears and tail.
 export const GUIDE = {
-  headFaces: 14,
-  headHalfSize: [0.93, 0.72, 0.62],
-  bodyRadius: 0.25,
-  bodyHeight: 0.4,
-  bodyY: -0.84,
-  eyeY: 0.66,
-  browY: 0.53,
-  noseY: 0.8,
-  eyeSpacing: 0.2,
-  eyeRadius: 0.025,
-  textureSize: 128,
+  headFaces: 13,
+  headHalfSize: [0.84, 0.73, 0.6],
+  jawCut: -0.76,
+  bodyRadius: 0.31,
+  bodyHeight: 0.78,
+  bodyY: -0.85,
+  eyeY: 0.61,
+  browY: 0.49,
+  noseY: 0.75,
+  eyeSpacing: 0.16,
+  eyeRadius: 0.031,
+  textureSize: 256,
   floatHeight: 0.65,
-  earHeight: 0.28,
-  earWidth: 0.43,
-  limbLength: 0.18,
+  earHeight: 0.32,
+  earWidth: 0.4,
+  limbLength: 0.1,
   footLength: 0.16,
-  headTilt: -0.045,
-  tailRadius: 0.16,
-  tailSegments: 12,
+  tailRadius: 0.15,
+  tailSegments: 16,
   tailSides: 6,
-  ambient: 1.65,
-  directional: 0.65,
+  ambient: 1.5,
+  directional: 1.6,
 } as const;
 
-// Truncated octahedron: six square planes and eight hexagonal planes.
-// Its octagonal outline keeps full lower cheeks without a pointed chin.
+// A clipped, broad-cheeked twelve-plane solid plus one flat jaw plane.
+// This is independent of the preceding octahedron / ring-head studies.
 export function createHeadGeometry(): T.BufferGeometry {
-  const vertices: T.Vector3[] = [];
-  for (let zero = 0; zero < 3; zero++) {
-    const axes = [0, 1, 2].filter((a) => a !== zero);
-    for (const swap of [false, true])
-      for (const a of [-1, 1])
-        for (const b of [-1, 1]) {
-          const p = [0, 0, 0];
-          p[axes[0]] = a * (swap ? 2 : 1);
-          p[axes[1]] = b * (swap ? 1 : 2);
-          vertices.push(new T.Vector3(...(p as [number, number, number])));
-        }
-  }
-  const polygons: number[][] = [];
-  const plane = (normal: T.Vector3, offset: number) => {
-    const face = vertices
-      .map((p, i) => ({ p, i }))
-      .filter(({ p }) => Math.abs(normal.dot(p) - offset) < 1e-6);
-    const center = face
-      .reduce((sum, { p }) => sum.add(p), new T.Vector3())
-      .divideScalar(face.length);
-    const u = face[0].p.clone().sub(center).normalize();
-    const v = normal.clone().normalize().cross(u);
-    face.sort(
-      (a, b) =>
-        Math.atan2(a.p.clone().sub(center).dot(v), a.p.clone().sub(center).dot(u)) -
-        Math.atan2(b.p.clone().sub(center).dot(v), b.p.clone().sub(center).dot(u)),
-    );
-    polygons.push(face.map(({ i }) => i));
-  };
-  for (let axis = 0; axis < 3; axis++)
-    for (const sign of [-1, 1]) {
-      const n = new T.Vector3();
-      n.setComponent(axis, sign);
-      plane(n, 2);
+  const base = new T.DodecahedronGeometry(1, 0);
+  const p = base.getAttribute('position');
+  const points: T.Vector3[] = [];
+  for (let i = 0; i < p.count; i += 3) {
+    const triangle = [0, 1, 2].map((j) => new T.Vector3().fromBufferAttribute(p, i + j));
+    for (let j = 0; j < 3; j++) {
+      const a = triangle[j],
+        b = triangle[(j + 1) % 3];
+      if (a.y >= GUIDE.jawCut) points.push(a.clone());
+      if ((a.y - GUIDE.jawCut) * (b.y - GUIDE.jawCut) < 0)
+        points.push(a.clone().lerp(b, (GUIDE.jawCut - a.y) / (b.y - a.y)));
     }
-  for (const x of [-1, 1])
-    for (const y of [-1, 1]) for (const z of [-1, 1]) plane(new T.Vector3(x, y, z), 3);
-  const triangles: number[] = [];
-  for (const face of polygons) {
-    const [a, b, c] = face.map((i) => vertices[i]);
-    const normal = b.clone().sub(a).cross(c.clone().sub(a));
-    const center = face.reduce((sum, i) => sum.add(vertices[i]), new T.Vector3());
-    if (normal.dot(center) < 0) face.reverse();
-    for (let i = 1; i < face.length - 1; i++) triangles.push(face[0], face[i], face[i + 1]);
   }
-  const geometry = new T.BufferGeometry();
-  const scaled = vertices.map((p) =>
-    p
-      .clone()
-      .multiplyScalar(0.5)
-      .multiply(new T.Vector3(...GUIDE.headHalfSize)),
+  base.dispose();
+  const geometry = new ConvexGeometry(
+    points.map((v) => v.multiply(new T.Vector3(...GUIDE.headHalfSize))),
   );
-  geometry.setAttribute(
-    'position',
-    new T.Float32BufferAttribute(
-      scaled.flatMap((p) => p.toArray()),
-      3,
-    ),
-  );
-  geometry.setIndex(triangles);
-  // Ellipsoidal smooth normals avoid the triangulation affecting the shading.
-  const normals = scaled.map((p) =>
-    new T.Vector3(
-      p.x / GUIDE.headHalfSize[0] ** 2,
-      p.y / GUIDE.headHalfSize[1] ** 2,
-      p.z / GUIDE.headHalfSize[2] ** 2,
-    ).normalize(),
-  );
-  geometry.setAttribute(
-    'normal',
-    new T.Float32BufferAttribute(
-      normals.flatMap((p) => p.toArray()),
-      3,
-    ),
-  );
-  // Frontal projection preserves the painted shapes on the coarse surface.
-  // The rear half uses the plain orange material, so the face never repeats.
-  const rawUv = scaled.map((p) => [
-    0.5 + p.x / (2 * GUIDE.headHalfSize[0]),
-    p.y / (2 * GUIDE.headHalfSize[1]) + 0.5,
-  ]);
-  const expanded = geometry.toNonIndexed();
-  const uv: number[] = [];
-  for (let i = 0; i < triangles.length; i += 3) {
-    const group = triangles.slice(i, i + 3);
-    group.forEach((j) => uv.push(...rawUv[j]));
-    expanded.addGroup(i, 3, group.reduce((sum, j) => sum + scaled[j].z, 0) > 0 ? 0 : 1);
+  const positions = geometry.getAttribute('position'),
+    normals: number[] = [],
+    uv: number[] = [];
+  geometry.clearGroups();
+  for (let i = 0; i < positions.count; i++) {
+    const v = new T.Vector3().fromBufferAttribute(positions, i);
+    const n = new T.Vector3(
+      v.x / GUIDE.headHalfSize[0] ** 2,
+      v.y / GUIDE.headHalfSize[1] ** 2,
+      v.z / GUIDE.headHalfSize[2] ** 2,
+    ).normalize();
+    normals.push(...n.toArray());
+    uv.push(0.5 + v.x / (2 * GUIDE.headHalfSize[0]), 0.5 + v.y / (2 * GUIDE.headHalfSize[1]));
+    if (i % 3 === 0) {
+      const z = [0, 1, 2].reduce((sum, j) => sum + positions.getZ(i + j), 0);
+      geometry.addGroup(i, 3, z > 0 ? 0 : 1);
+    }
   }
-  expanded.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
-  expanded.userData = { polygonFaces: polygons.length, triangles: triangles.length / 3 };
-  geometry.dispose();
-  return expanded;
+  geometry.setAttribute('normal', new T.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+  geometry.userData = { polygonFaces: 13 };
+  return geometry;
 }
 
 export function createGuide(): T.Group {
   const root = new T.Group();
-  root.name = 'MGK red panda guide';
-  const orange = new T.MeshLambertMaterial({ color: '#ef914f' });
-  const brown = new T.MeshLambertMaterial({ color: '#624139' });
+  root.name = 'Red panda — rebuilt toy study';
+  const material = (color: string, map?: T.Texture) =>
+    new T.MeshStandardMaterial({ color, ...(map ? { map } : {}), roughness: 1, metalness: 0 });
+  const orange = material('#ef914f'),
+    brown = material('#624139');
   const add = (
-    geometry: T.BufferGeometry,
-    material: T.Material | T.Material[],
-    x: number,
-    y: number,
-    z: number,
+    name: string,
+    g: T.BufferGeometry,
+    m: T.Material | T.Material[],
+    position: number[],
+    scale = [1, 1, 1],
   ) => {
-    const mesh = new T.Mesh(geometry, material);
-    mesh.position.set(x, y, z);
+    const mesh = new T.Mesh(g, m);
+    mesh.name = name;
+    mesh.position.set(...(position as [number, number, number]));
+    mesh.scale.set(...(scale as [number, number, number]));
     root.add(mesh);
     return mesh;
   };
-  const canvas = document.createElement('canvas');
-  canvas.width = GUIDE.textureSize;
-  canvas.height = GUIDE.textureSize;
-  const c = canvas.getContext('2d')!;
+  const face = document.createElement('canvas');
+  face.width = face.height = GUIDE.textureSize;
+  const c = face.getContext('2d')!,
+    size = face.width;
   c.fillStyle = '#ef914f';
-  c.fillRect(0, 0, canvas.width, canvas.height);
-  const ellipse = (x: number, y: number, rx: number, ry: number, color: string, rotation = 0) => {
+  c.fillRect(0, 0, size, size);
+  const ellipse = (x: number, y: number, rx: number, ry: number, color: string, angle = 0) => {
     c.fillStyle = color;
     c.beginPath();
-    c.ellipse(
-      x * canvas.width,
-      y * canvas.height,
-      rx * canvas.width,
-      ry * canvas.height,
-      rotation,
-      0,
-      Math.PI * 2,
-    );
+    c.ellipse(x * size, y * size, rx * size, ry * size, angle, 0, Math.PI * 2);
     c.fill();
   };
-  // White cheek stripes follow the sides; they do not form a moustache.
-  c.filter = 'blur(0.25px)';
-  const cheek = (side: number) => {
-    const x = (u: number) => (0.5 + side * (u - 0.5)) * canvas.width;
-    const y = (v: number) => v * canvas.height;
-    c.fillStyle = '#f5d9c7';
-    c.beginPath();
-    c.moveTo(x(0.23), y(0.65));
-    c.bezierCurveTo(x(0.12), y(0.71), x(0.13), y(0.84), x(0.24), y(0.93));
-    c.lineTo(x(0.32), y(0.9));
-    c.bezierCurveTo(x(0.25), y(0.81), x(0.24), y(0.73), x(0.27), y(0.67));
-    c.closePath();
-    c.fill();
-  };
+  // One designed lower-face mask, with orange cheek islands, rather than oval stickers.
+  c.filter = 'blur(0.5px)';
+  c.fillStyle = '#f5d9c7';
+  c.beginPath();
+  c.moveTo(0.17 * size, 0.64 * size);
+  c.bezierCurveTo(0.2 * size, 0.83 * size, 0.3 * size, 0.96 * size, 0.5 * size, 0.95 * size);
+  c.bezierCurveTo(0.7 * size, 0.96 * size, 0.8 * size, 0.83 * size, 0.83 * size, 0.64 * size);
+  c.bezierCurveTo(0.68 * size, 0.68 * size, 0.65 * size, 0.75 * size, 0.5 * size, 0.73 * size);
+  c.bezierCurveTo(0.35 * size, 0.75 * size, 0.32 * size, 0.68 * size, 0.17 * size, 0.64 * size);
+  c.fill();
   for (const side of [-1, 1]) {
-    cheek(side);
-    ellipse(0.5 + side * GUIDE.eyeSpacing, GUIDE.browY, 0.047, 0.06, '#f5d9c7', side * 0.1);
-  }
-  ellipse(0.5, 0.84, 0.105, 0.06, '#f5d9c7');
-  c.filter = 'blur(0.15px)';
-  for (const side of [-1, 1])
+    ellipse(0.5 + side * 0.21, 0.73, 0.09, 0.072, '#e98242', -side * 0.18);
+    // Brows are slanted pale ovals; the distinct dark eyes sit beneath them.
+    ellipse(0.5 + side * GUIDE.eyeSpacing, GUIDE.browY, 0.061, 0.035, '#f5d9c7', side * 0.18);
     ellipse(
       0.5 + side * GUIDE.eyeSpacing,
       GUIDE.eyeY,
       GUIDE.eyeRadius,
-      0.034,
+      0.041,
       '#302724',
       -side * 0.08,
     );
-  ellipse(0.5, GUIDE.noseY, 0.022, 0.014, '#302724');
-  // A tiny deterministic pigment variation, rather than a glossy material.
+  }
+  ellipse(0.5, GUIDE.noseY, 0.026, 0.018, '#302724');
+  // A very short quiet mouth, painted flush with the face.
   c.filter = 'none';
-  c.globalAlpha = 0.012;
-  let pigmentSeed = 71839;
-  for (let y = 0; y < canvas.height; y++)
-    for (let x = 0; x < canvas.width; x++) {
-      pigmentSeed ^= pigmentSeed << 13;
-      pigmentSeed ^= pigmentSeed >>> 17;
-      pigmentSeed ^= pigmentSeed << 5;
-      c.fillStyle = (pigmentSeed >>> 0) % 2 === 0 ? '#ffffff' : '#3d2820';
-      c.fillRect(x, y, 1, 1);
-    }
-  c.globalAlpha = 1;
-  const texture = new T.CanvasTexture(canvas);
-  texture.colorSpace = T.SRGBColorSpace;
-  texture.wrapS = T.RepeatWrapping;
-  texture.minFilter = texture.magFilter = T.LinearFilter;
-  const head = add(
-    createHeadGeometry(),
-    [new T.MeshLambertMaterial({ map: texture }), orange],
-    0,
-    0,
-    0,
-  );
-  head.name = 'head';
-  head.rotation.z = GUIDE.headTilt;
-  const body = add(
-    new T.CylinderGeometry(GUIDE.bodyRadius * 0.58, GUIDE.bodyRadius, GUIDE.bodyHeight, 7),
+  c.strokeStyle = '#302724';
+  c.lineWidth = 1.6;
+  c.beginPath();
+  c.moveTo(0.466 * size, 0.815 * size);
+  c.bezierCurveTo(0.48 * size, 0.83 * size, 0.49 * size, 0.83 * size, 0.5 * size, 0.816 * size);
+  c.bezierCurveTo(0.51 * size, 0.83 * size, 0.52 * size, 0.83 * size, 0.534 * size, 0.815 * size);
+  c.stroke();
+  const map = new T.CanvasTexture(face);
+  map.colorSpace = T.SRGBColorSpace;
+  const head = add('head', createHeadGeometry(), [material('#ffffff', map), orange], [0, 0, 0]);
+  head.rotation.z = -0.025;
+  // A single pear volume with shoulders hidden inside the head. No torso hem or neck.
+  const bodyGeometry = new T.SphereGeometry(1, 6, 4);
+  const bp = bodyGeometry.getAttribute('position');
+  for (let i = 0; i < bp.count; i++) {
+    const taper = 0.86 - 0.14 * bp.getY(i);
+    bp.setX(i, bp.getX(i) * taper);
+    bp.setZ(i, bp.getZ(i) * taper);
+  }
+  bodyGeometry.computeVertexNormals();
+  add(
+    'body',
+    bodyGeometry,
     brown,
-    0,
-    GUIDE.bodyY,
-    -0.06,
+    [0, GUIDE.bodyY, -0.035],
+    [GUIDE.bodyRadius, GUIDE.bodyHeight / 2, 0.23],
   );
-  body.name = 'body';
-  body.rotation.z = -0.07;
   for (const side of [-1, 1]) {
-    const arm = add(
-      new T.CylinderGeometry(0.065, 0.065, GUIDE.limbLength, 6),
-      brown,
-      side * 0.26,
-      side < 0 ? -0.8 : -0.83,
-      0.015,
-    );
-    arm.name = 'arm';
-    arm.rotation.z = side < 0 ? -0.6 : 0.48;
-    arm.rotation.x = side < 0 ? 0.08 : -0.12;
-    const foot = add(
-      new T.CylinderGeometry(0.066, 0.066, GUIDE.footLength, 6),
-      brown,
-      side * 0.15,
-      side < 0 ? -1.025 : -1.005,
-      0.17,
-    );
-    foot.name = 'foot';
-    foot.rotation.x = side < 0 ? 0.95 : 1.12;
-    foot.rotation.z = side * 0.12;
-    // A single triangular pyramid, with the inner-ear mark painted on its front.
+    const arm = add('arm', new T.CapsuleGeometry(0.085, GUIDE.limbLength, 2, 5), brown, [
+      side * 0.245,
+      -0.9,
+      0.005,
+    ]);
+    arm.rotation.z = -side * 0.28;
+    const foot = add('foot', new T.CapsuleGeometry(0.095, GUIDE.footLength * 0.55, 2, 5), brown, [
+      side * 0.125,
+      -1.23,
+      0.06,
+    ]);
+    foot.rotation.x = 0.42;
+    foot.rotation.z = -side * 0.1;
+    // Ears are embedded in the skull, rather than floating above its rim.
     const w = GUIDE.earWidth / 2,
       h = GUIDE.earHeight;
-    const earGeometry = new T.BufferGeometry();
-    earGeometry.setAttribute(
+    const eg = new T.BufferGeometry();
+    eg.setAttribute(
       'position',
-      new T.Float32BufferAttribute([-w, 0, 0.12, w, 0, 0.12, 0, h, 0, 0, 0, -0.18], 3),
+      new T.Float32BufferAttribute([-w, 0, 0.08, w, 0, 0.08, 0, h, 0, 0, 0, -0.17], 3),
     );
-    earGeometry.setIndex([0, 1, 2, 1, 3, 2, 3, 0, 2, 0, 3, 1]);
-    earGeometry.computeVertexNormals();
-    earGeometry.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0.5, 1, 0.5, 0], 2));
-    earGeometry.clearGroups();
-    earGeometry.addGroup(0, 3, 0);
-    earGeometry.addGroup(3, 9, 1);
+    eg.setIndex([0, 1, 2, 1, 3, 2, 3, 0, 2, 0, 3, 1]);
+    eg.computeVertexNormals();
+    eg.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0.5, 1, 0.5, 0], 2));
+    eg.addGroup(0, 3, 0);
+    eg.addGroup(3, 9, 1);
     const ec = document.createElement('canvas');
     ec.width = ec.height = 64;
-    const paint = ec.getContext('2d')!;
-    paint.fillStyle = '#ef914f';
-    paint.fillRect(0, 0, 64, 64);
-    paint.filter = 'blur(0.5px)';
-    paint.fillStyle = '#f5d9c7';
-    paint.beginPath();
-    paint.moveTo(32, 15);
-    paint.lineTo(13, 51);
-    paint.lineTo(51, 51);
-    paint.closePath();
-    paint.fill();
-    const et = new T.CanvasTexture(ec);
-    et.colorSpace = T.SRGBColorSpace;
-    const ear = add(
-      earGeometry,
-      [new T.MeshLambertMaterial({ map: et }), orange],
-      side * 0.61,
-      0.6,
-      -0.04,
-    );
-    ear.name = 'ear';
+    const e = ec.getContext('2d')!;
+    e.fillStyle = '#ef914f';
+    e.fillRect(0, 0, 64, 64);
+    e.fillStyle = '#f5d9c7';
+    e.beginPath();
+    e.moveTo(32, 14);
+    e.lineTo(15, 50);
+    e.lineTo(49, 50);
+    e.fill();
+    const em = new T.CanvasTexture(ec);
+    em.colorSpace = T.SRGBColorSpace;
+    const ear = add('ear', eg, [material('#ffffff', em), orange], [side * 0.5, 0.43, -0.04]);
     ear.rotation.z = -side * 0.12;
   }
   const curve = new T.CatmullRomCurve3([
-    new T.Vector3(0, -0.84, -0.12),
-    new T.Vector3(0.38, -0.96, -0.33),
-    new T.Vector3(0.78, -0.78, -0.4),
-    new T.Vector3(0.94, -0.36, -0.4),
+    new T.Vector3(0, -1.09, -0.12),
+    new T.Vector3(0.38, -1.27, -0.26),
+    new T.Vector3(0.81, -1.14, -0.32),
+    new T.Vector3(0.95, -0.72, -0.27),
   ]);
-  const tailGeometry = new T.TubeGeometry(
+  const tube = new T.TubeGeometry(
     curve,
     GUIDE.tailSegments,
     GUIDE.tailRadius,
     GUIDE.tailSides,
     false,
   );
-  const positions = tailGeometry.getAttribute('position');
-  for (let ring = 0; ring <= GUIDE.tailSegments; ring++) {
-    const t = ring / GUIDE.tailSegments,
-      center = curve.getPointAt(t),
-      radius = 0.14 + Math.sin(t * Math.PI) * 0.025 - 0.05 * t * t;
-    for (let j = 0; j <= GUIDE.tailSides; j++) {
-      const i = ring * (GUIDE.tailSides + 1) + j;
-      const p = new T.Vector3()
-        .fromBufferAttribute(positions, i)
-        .sub(center)
-        .multiplyScalar(radius / GUIDE.tailRadius)
-        .add(center);
-      positions.setXYZ(i, p.x, p.y, p.z);
-    }
-  }
-  tailGeometry.computeVertexNormals();
   const tc = document.createElement('canvas');
   tc.width = 128;
   tc.height = 16;
-  const stripe = tc.getContext('2d')!;
-  stripe.fillStyle = '#624139';
-  stripe.fillRect(0, 0, 128, 16);
-  stripe.filter = 'blur(0.45px)';
-  stripe.fillStyle = '#ef914f';
-  for (let i = 1; i < 6; i += 2) stripe.fillRect((i * 128) / 6, 0, 128 / 6, 16);
-  const tt = new T.CanvasTexture(tc);
-  tt.colorSpace = T.SRGBColorSpace;
-  const tail = add(tailGeometry, new T.MeshLambertMaterial({ map: tt }), 0, 0, 0);
-  tail.name = 'tail';
+  const t = tc.getContext('2d')!;
+  t.fillStyle = '#624139';
+  t.fillRect(0, 0, 128, 16);
+  t.fillStyle = '#ef914f';
+  for (let i = 1; i < 6; i += 2) t.fillRect((i * 128) / 6, 0, 128 / 6, 16);
+  const tm = new T.CanvasTexture(tc);
+  tm.colorSpace = T.SRGBColorSpace;
+  add('tail', tube, material('#ffffff', tm), [0, 0, 0]);
   const end = curve.getPoint(1);
-  const tip = add(new T.SphereGeometry(0.09, 6, 3), orange, end.x, end.y, end.z);
-  tip.name = 'tail-tip';
+  add('tail-tip', new T.SphereGeometry(0.15, 6, 4), orange, end.toArray());
   root.updateMatrixWorld(true);
   root.position.y = GUIDE.floatHeight - new T.Box3().setFromObject(root).min.y;
   root.updateMatrixWorld(true);
-  const headBounds = new T.Box3().setFromObject(head);
-  const bodyBounds = headBounds.clone();
+  const hb = new T.Box3().setFromObject(head),
+    bb = hb.clone();
   root.children
     .filter((o) => ['body', 'arm', 'foot'].includes(o.name))
-    .forEach((o) => bodyBounds.union(new T.Box3().setFromObject(o)));
-  root.userData = {
-    parameters: GUIDE,
-    headCount: (bodyBounds.max.y - bodyBounds.min.y) / (headBounds.max.y - headBounds.min.y),
-    note: 'Head count excludes ears and tail. Provisional colours.',
-  };
+    .forEach((o) => bb.union(new T.Box3().setFromObject(o)));
+  root.userData = { parameters: GUIDE, headCount: (bb.max.y - bb.min.y) / (hb.max.y - hb.min.y) };
   return root;
 }
