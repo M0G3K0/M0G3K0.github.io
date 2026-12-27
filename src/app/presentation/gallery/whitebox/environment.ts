@@ -70,11 +70,11 @@ export class Environment {
     const reflectorMaterial = this.reflector.material as THREE.ShaderMaterial;
     reflectorMaterial.fragmentShader = reflectorMaterial.fragmentShader.replace(
       'vec4 base = texture2DProj( tDiffuse, vUv );',
-      'vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.x += (sin(y * 210.0) * 0.004 + sin(y * 437.0) * 0.002) * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) + texture2DProj(tDiffuse, waveUv + vec4(0.004 * vUv.w, 0.001 * vUv.w, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(0.004 * vUv.w, 0.001 * vUv.w, 0.0, 0.0))) / 3.0;',
-    ).replace('blendOverlay( base.rgb, color )', 'mix( color, base.rgb, 0.25 )');
+      'vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.x += (sin(y * 180.0) * 0.0045 + sin(y * 351.0) * 0.002) * vUv.w; waveUv.y += sin(y * 145.0) * 0.002 * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(0.0015 * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(0.0015 * vUv.w, 0.0, 0.0, 0.0))) / 4.0;',
+    ).replace('blendOverlay( base.rgb, color )', 'mix( color * vec3(0.95, 0.98, 1.0), base.rgb, 0.40 ) + vec3(0.013) * smoothstep(0.80, 1.0, sin(gl_FragCoord.y * 0.18 + sin(gl_FragCoord.y * 0.025) * 1.4 + sin(gl_FragCoord.x * 0.012) * 0.6))');
     this.floorMaterial.onBeforeCompile = shader => {
       shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 waterWorld;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nwaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 waterWorld;').replace('#include <color_fragment>', '#include <color_fragment>\nfloat waterDistance = clamp(distance(cameraPosition.xz, waterWorld.xz) / 65.0, 0.0, 1.0); diffuseColor.rgb *= mix(0.97, 1.0, waterDistance);');
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 waterWorld;').replace('#include <color_fragment>', '#include <color_fragment>\nfloat waterDistance = clamp(distance(cameraPosition.xz, waterWorld.xz) / 65.0, 0.0, 1.0); float glint = smoothstep(0.80, 1.0, sin(gl_FragCoord.y * 0.18 + sin(gl_FragCoord.y * 0.025) * 1.4 + sin(gl_FragCoord.x * 0.012) * 0.6)); diffuseColor.rgb *= mix(vec3(0.92, 0.96, 0.98), vec3(1.0), waterDistance); diffuseColor.rgb += vec3(0.013) * glint * (1.0 - waterDistance);');
     };
     // 床の範囲だけに鏡像を描き、実際の板による深度遮蔽は維持する。
     this.floorMaterial.stencilWrite = true;
@@ -108,33 +108,36 @@ export class Environment {
     shadowCanvas.width = shadowCanvas.height = 128;
     const shadowContext = shadowCanvas.getContext('2d')!;
     const gradient = shadowContext.createRadialGradient(64, 64, 0, 64, 64, 64);
-    gradient.addColorStop(0, 'rgba(80,100,110,.30)');
-    gradient.addColorStop(0.45, 'rgba(80,100,110,.12)');
+    gradient.addColorStop(0, 'rgba(68,88,100,.48)');
+    gradient.addColorStop(0.45, 'rgba(68,88,100,.18)');
     gradient.addColorStop(1, 'rgba(80,100,110,0)');
     shadowContext.fillStyle = gradient;
     shadowContext.fillRect(0, 0, 128, 128);
     this.shadowTexture = new THREE.CanvasTexture(shadowCanvas);
-    this.shadowMaterial = new THREE.MeshBasicMaterial({ map: this.shadowTexture, transparent: true, depthWrite: false, opacity: 0.5 });
+    this.shadowMaterial = new THREE.MeshBasicMaterial({ map: this.shadowTexture, transparent: true, depthWrite: false, opacity: 0.7 });
     scene.add(this.particles, this.nearParticles, this.mirrored);
     this.ripple.rotation.x = -Math.PI / 2;
     this.ripple.position.y = 0.025;
     scene.add(this.ripple);
     boards.forEach(board => {
       const shadow = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
+      shadow.scale.set((board.userData['artworkSize']?.width ?? 2) / 2.5, 0.45, 1);
       shadow.rotation.x = -Math.PI / 2;
       shadow.position.y = 0.015;
       scene.add(shadow);
       this.shadows.push(shadow);
       const source = board.material as THREE.MeshBasicMaterial;
-      const material = new THREE.MeshBasicMaterial({ map: source.map, side: THREE.DoubleSide, transparent: true, opacity: 0.15, depthWrite: false });
+      const material = new THREE.MeshBasicMaterial({ map: source.map, side: THREE.DoubleSide, transparent: true, opacity: 0.26, depthWrite: false });
       material.onBeforeCompile = shader => {
         shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
           #ifdef USE_MAP
             vec2 waterUv = vMapUv;
-            waterUv.x += sin(waterUv.y * 175.0) * 0.015 + sin(waterUv.y * 397.0) * 0.006;
-            vec4 sampledDiffuseColor = (texture2D(map, clamp(waterUv, 0.0, 1.0)) + texture2D(map, clamp(waterUv + vec2(0.008, 0.004), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(0.008, 0.004), 0.0, 1.0))) / 3.0;
-            float feather = smoothstep(0.0, 0.10, vMapUv.x) * smoothstep(0.0, 0.10, 1.0 - vMapUv.x) * smoothstep(0.0, 0.16, vMapUv.y) * smoothstep(0.0, 0.12, 1.0 - vMapUv.y);
-            sampledDiffuseColor.a *= feather;
+            waterUv.x += sin(waterUv.y * 140.0 + sin(waterUv.y * 17.0)) * 0.024 + sin(waterUv.y * 337.0) * 0.008;
+            waterUv.y = (waterUv.y - 0.5) * 0.84 + 0.5 + sin(waterUv.y * 165.0) * 0.004;
+            vec4 sampledDiffuseColor = (texture2D(map, clamp(waterUv, 0.0, 1.0)) * 2.0 + texture2D(map, clamp(waterUv + vec2(0.002, 0.0), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(0.002, 0.0), 0.0, 1.0))) / 4.0;
+            float feather = smoothstep(0.0, 0.04, vMapUv.x) * smoothstep(0.0, 0.04, 1.0 - vMapUv.x) * smoothstep(0.0, 0.08, vMapUv.y) * smoothstep(0.0, 0.06, 1.0 - vMapUv.y);
+            float bands = mix(0.62, 1.0, smoothstep(-0.45, 0.75, sin(vMapUv.y * 230.0 + sin(vMapUv.x * 11.0))));
+            sampledDiffuseColor.a *= feather * bands;
             diffuseColor *= sampledDiffuseColor;
           #endif`);
       };
@@ -180,9 +183,9 @@ export class Environment {
     if (this.quality === 'standard') boards.forEach((board, i) => {
       const mirror = this.mirrors[i];
       mirror.visible = board.visible;
-      mirror.position.set(board.position.x, -board.position.y, board.position.z);
+      mirror.position.set(board.position.x, -board.position.y + 0.35, board.position.z);
       mirror.rotation.set(-board.rotation.x, board.rotation.y, -board.rotation.z);
-      mirror.scale.set(1, -1, 1);
+      mirror.scale.set(1, -1.2, 1);
     });
   }
   dispose(): void {
