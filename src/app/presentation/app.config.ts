@@ -7,6 +7,7 @@ export const appConfig: ApplicationConfig = {
     provideBrowserGlobalErrorListeners(),
     provideRouter([
       { path: '', component: Home, pathMatch: 'full' },
+      { path: 'guide-preview', loadComponent: () => import('./guide/preview').then(m => m.GuidePreview) },
       { path: 'gallery3d', loadComponent: () => import('./gallery/whitebox/whitebox').then(m => m.Whitebox) },
     ]),
   ],
