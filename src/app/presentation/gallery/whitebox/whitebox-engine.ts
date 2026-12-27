@@ -293,6 +293,7 @@ export class WhiteboxEngine {
       });
       const backing = board.children.find(child => !child.userData['artworkFace']);
       if (backing) backing.visible = opacity > 0.98;
+      board.userData['passThrough'] = opacity < 0.08;
     });
   }
 
