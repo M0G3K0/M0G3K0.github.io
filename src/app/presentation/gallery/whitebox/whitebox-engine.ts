@@ -1,11 +1,13 @@
 import * as THREE from 'three';
-import { LAYOUTS, LAYOUT_SETTINGS, LayoutName, winding } from './layouts';
+import { LAYOUTS, LAYOUT_SETTINGS, LayoutName, fitLayoutToLoop, winding } from './layouts';
 import { Command, Navigation, NavigationInput } from './navigation';
 import { Environment, Quality, selectQuality } from './environment';
 import { WORKS } from '../../../domain/works/works';
 import { ILLUST_RATIOS } from './board-sizes';
 import { boardDimensions } from './board-dimensions';
 import { BOARD_THICKNESS, EdgeFinish, backingMaterials, createGlassEdgeMaterial, createMatteBoardMaterial, createMistEnvironmentMap } from './board-finish';
+import { wrapBoards } from './loop-space';
+import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 
 // 配置は画像の実寸比を使い、縦横を引き伸ばさない。
 let illustIndex = 0;
@@ -14,8 +16,6 @@ const imageUrl = (index: number): string => {
   const work = WORKS[index];
   return work.image ? new URL(work.image, document.baseURI).href : `https://i.ytimg.com/vi/${work.youtubeId}/mqdefault.jpg`;
 };
-export type WorkFilter = 'all' | 'illust' | 'movie';
-
 export class WhiteboxEngine {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(54, 1, 0.1, 800);
@@ -28,7 +28,6 @@ export class WhiteboxEngine {
   private activeBoards: THREE.Mesh[] = [];
   private layout: LayoutName | 'winding' = 'winding';
   private variation = 1;
-  private filter: WorkFilter = 'all';
   private edgeFinish: EdgeFinish = 'glass';
   private readonly matteBoardMaterial = createMatteBoardMaterial();
   private readonly glassEdgeMaterial = createGlassEdgeMaterial();
@@ -96,25 +95,37 @@ export class WhiteboxEngine {
         texture.needsUpdate = true;
       });
       texture.colorSpace = THREE.SRGBColorSpace;
-      const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
-      // 作品の色を大きく変えず、上からの柔らかい光を薄く加える。
-      material.onBeforeCompile = shader => {
-        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
-          .replace('#include <uv_vertex>', '#include <uv_vertex>\nartworkHeight = uv.y;');
-        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
-          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.92, 1.0, clamp(artworkHeight, 0.0, 1.0));');
+      const shadeArtwork = (material: THREE.MeshBasicMaterial): void => {
+        // 作品の色を大きく変えず、上からの柔らかい光を薄く加える。
+        material.onBeforeCompile = shader => {
+          shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
+            .replace('#include <uv_vertex>', '#include <uv_vertex>\nartworkHeight = uv.y;');
+          shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
+            .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.92, 1.0, clamp(artworkHeight, 0.0, 1.0));');
+        };
       };
+      const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, transparent: true, opacity: 1 });
+      shadeArtwork(material);
       const board = new THREE.Mesh(geometry, material);
       board.userData['artworkSize'] = { width: height * ratio, height };
+      board.userData['artworkFace'] = 'front';
       const backingGeometry = new THREE.BoxGeometry(height * ratio, height, BOARD_THICKNESS);
       const backing = new THREE.Mesh(backingGeometry, backingMaterials(this.edgeFinish, this.matteBoardMaterial, this.glassEdgeMaterial));
       backing.position.z = -0.017;
       board.add(backing);
-      this.geometries.push(backingGeometry);
+      const backGeometry = new THREE.PlaneGeometry(height * ratio, height);
+      const backMaterial = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, transparent: true, opacity: 1 });
+      shadeArtwork(backMaterial);
+      const back = new THREE.Mesh(backGeometry, backMaterial);
+      back.rotation.y = Math.PI;
+      back.position.z = -BOARD_THICKNESS - 0.004;
+      back.userData['artworkFace'] = 'back';
+      board.add(back);
+      this.geometries.push(backingGeometry, backGeometry);
       this.scene.add(board);
       this.boards.push(board);
       this.geometries.push(geometry);
-      this.materials.push(material);
+      this.materials.push(material, backMaterial);
       this.textures.push(texture);
     });
   }
@@ -147,10 +158,13 @@ export class WhiteboxEngine {
   setSelectionListener(listener: (position: number, total: number, title: string, kind: string) => void): void {
     this.navigation.setSelectionListener(index => {
       this.selected = index;
-      this.boards.forEach((item, i) => {
-        const material = item.material as THREE.MeshBasicMaterial;
+      this.boards.forEach(item => {
         const fog = item !== this.activeBoards[index];
-        if (material.fog !== fog) { material.fog = fog; material.needsUpdate = true; }
+        const faces = [item, item.children.find(child => child.userData['artworkFace'] === 'back')].filter(Boolean) as THREE.Mesh[];
+        faces.forEach(face => {
+          const material = face.material as THREE.MeshBasicMaterial;
+          if (material.fog !== fog) { material.fog = fog; material.needsUpdate = true; }
+        });
       });
       const board = this.activeBoards[index];
       const workIndex = board ? this.boards.indexOf(board) : -1;
@@ -161,7 +175,6 @@ export class WhiteboxEngine {
   setTourListener(listener: (active: boolean) => void): void { this.navigation.setTourListener(listener); }
   startTour(): void { this.navigation.startTour(); }
   stopTour(): void { this.navigation.stopTour(); }
-  setFilter(filter: WorkFilter): void { this.filter = filter; this.rebuildLayout(); }
   setLayout(name: LayoutName | 'winding'): void { this.layout = name; this.rebuildLayout(); }
 
   setVariation(value: number): void { this.variation = value; this.rebuildLayout(); }
@@ -169,20 +182,21 @@ export class WhiteboxEngine {
   private rebuildLayout(): void {
     const restartTour = this.navigation.isTouring();
     this.navigation.stopTour();
-    this.activeBoards = this.boards.filter((board, i) => {
-      board.visible = this.filter === 'all' || WORKS[i].type === this.filter;
-      return board.visible;
-    });
+    this.activeBoards = [...this.boards];
+    this.boards.forEach(board => { board.visible = true; });
     const sizes = this.activeBoards.map(board => {
       const { width, height } = boardDimensions(board);
       const index = this.boards.indexOf(board);
       return { width, height, id: WORKS[index].image ?? WORKS[index].youtubeId ?? String(index) };
     });
-    const placements = this.layout === 'winding' ? winding(sizes, LAYOUT_SETTINGS.gap, this.variation) : LAYOUTS[this.layout].place(sizes, LAYOUT_SETTINGS.gap);
+    const raw = this.layout === 'winding' ? winding(sizes, LAYOUT_SETTINGS.gap, this.variation) : LAYOUTS[this.layout].place(sizes, LAYOUT_SETTINGS.gap);
+    const placements = fitLayoutToLoop(raw, sizes, this.camera.position, LAYOUT_SETTINGS.gap);
     placements.forEach((placement, i) => {
       this.activeBoards[i].position.set(placement.x, placement.y, placement.z);
       this.activeBoards[i].rotation.set(0, placement.yaw, 0);
     });
+    this.scene.updateMatrixWorld(true);
+    wrapBoards(this.activeBoards, this.camera.position);
     this.scene.updateMatrixWorld(true);
     this.navigation.setBoards(this.activeBoards);
     if (restartTour) this.navigation.startTour();
@@ -192,15 +206,15 @@ export class WhiteboxEngine {
     this.navigation.stopTour();
     if (!this.activeBoards.length) return;
     const first = this.activeBoards[0];
-    const normal = new THREE.Vector3(0, 0, 1).transformDirection(first.matrixWorld);
-    const position = first.position.clone().addScaledVector(normal, this.camera.aspect < 0.8 ? 8 : 6);
-    if (this.camera.aspect >= 0.8) {
-      const tangent = new THREE.Vector3(normal.z, 0, -normal.x);
-      position.addScaledVector(tangent, -4);
-    }
+    // 入口位置は板の向きに引きずられない。向きのばらつきは入口から見える。
+    const position = first.position.clone();
+    position.z += this.camera.aspect < 0.8 ? 8 : 6;
+    if (this.camera.aspect >= 0.8) position.x -= 2.2;
     position.y = 1.65;
     const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
     const target = this.camera.aspect < 0.8 ? first.position.clone().lerp(next.position, 0.25) : next.position.clone();
+    this.navigation.reset(position, target);
+    this.rebuildLayout();
     this.navigation.reset(position, target);
   }
 
@@ -210,9 +224,19 @@ export class WhiteboxEngine {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1), this.camera);
-    const hit = raycaster.intersectObjects(this.activeBoards)[0];
-    if (hit) {
-      const index = this.activeBoards.indexOf(hit.object as THREE.Mesh);
+    const hits = raycaster.intersectObjects(this.activeBoards, true);
+    for (const hit of hits) {
+      if (!hit.object.userData['artworkFace']) continue;
+      let object: THREE.Object3D | null = hit.object;
+      let board: THREE.Mesh | undefined;
+      while (object) {
+        const match = this.activeBoards.find(item => item === object);
+        if (match) { board = match; break; }
+        object = object.parent;
+      }
+      if (!board) continue;
+      const index = this.activeBoards.indexOf(board);
+      if (hitsThrough((board.material as THREE.MeshBasicMaterial).opacity)) continue;
       if (index === this.selected && this.navigation.isFocusSettled()) { this.zoomListener?.(); return; }
       this.command({ type: 'focus', index });
       return;
@@ -238,7 +262,14 @@ export class WhiteboxEngine {
   private render(time: number): void {
     const delta = this.previousTime ? (time - this.previousTime) / 1000 : 0;
     this.previousTime = time;
-    if (!this.paused) this.navigation.update(delta);
+    if (!this.paused) {
+      this.scene.updateMatrixWorld(true);
+      this.updateBoardVisibility();
+      this.navigation.update(delta);
+    }
+    wrapBoards(this.activeBoards, this.camera.position);
+    this.scene.updateMatrixWorld(true);
+    this.updateBoardVisibility();
     this.environment.update(this.boards, this.camera, this.paused ? 0 : delta);
     this.renderer.render(this.scene, this.camera);
     this.drawMap();
@@ -250,6 +281,27 @@ export class WhiteboxEngine {
       this.frames = 0;
       this.elapsed = 0;
     }
+  }
+
+  private updateBoardVisibility(): void {
+    const hero = this.selected >= 0 ? this.activeBoards[this.selected] : undefined;
+    this.boards.forEach(board => {
+      const focusedHero = board === hero;
+      let opacity = 1;
+      if (hero && !focusedHero && sightBlocked(this.camera.position, hero, board)) opacity = 0;
+      else if (!hero) opacity = moveFadeOpacity(boardSurfaceDistance(this.camera.position, board), false);
+      const faces = [board, board.children.find(child => child.userData['artworkFace'] === 'back')].filter(Boolean) as THREE.Mesh[];
+      faces.forEach(face => {
+        const material = face.material as THREE.MeshBasicMaterial;
+        material.opacity = opacity;
+        material.depthWrite = opacity > 0.98;
+      });
+      const backing = board.children.find(child => !child.userData['artworkFace']);
+      if (backing) backing.visible = opacity > 0.98;
+      board.userData['passThrough'] = hero
+        ? opacity < 0.95
+        : boardSurfaceDistance(this.camera.position, board) < VIEWING.fadeStart;
+    });
   }
 
   private drawMap(): void {
@@ -266,14 +318,6 @@ export class WhiteboxEngine {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.strokeStyle = ctx.fillStyle = '#222222';
     ctx.lineWidth = 1;
-    if (points.length > 1) {
-      ctx.save();
-      ctx.globalAlpha = 0.22;
-      ctx.beginPath();
-      points.forEach((p, i) => { if (i === 0) ctx.moveTo(x(p.x), y(p.z)); else ctx.lineTo(x(p.x), y(p.z)); });
-      ctx.stroke();
-      ctx.restore();
-    }
     points.forEach((p, i) => {
       ctx.beginPath(); ctx.arc(x(p.x), y(p.z), i === this.selected ? 4 : 2, 0, Math.PI * 2);
       if (i === this.selected) ctx.stroke(); else ctx.fill();

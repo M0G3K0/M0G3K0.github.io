@@ -4,7 +4,8 @@ import { focusWithNeighbors } from './focus-position';
 
 // Step 2 の操作検証用。実機で触って調整する値。
 export const NAVIGATION = {
-  speed: 2.8, acceleration: 14 / 3, damping: 10 / 3, lookSensitivity: 0.0022,
+  speed: 2.8, acceleration: 14 / 3, damping: 10 / 3,
+  lookSensitivity: 0.0022 * 1.2,
   pitchLimit: 1.05, focusHeight: 0.58, focusWidth: 0.70, focusDuration: 1.8,
   bounds: { minX: -18, maxX: 18, minY: 0.5, maxY: 20, minZ: -18, maxZ: 35 },
   dragThreshold: 5, tourDwell: 3,

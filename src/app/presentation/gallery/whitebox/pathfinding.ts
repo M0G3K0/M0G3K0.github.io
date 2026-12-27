@@ -8,6 +8,7 @@ const LIMIT = 500;
 
 function blocked(point: THREE.Vector3, boards: THREE.Mesh[]): boolean {
   return boards.some(board => {
+    if (board.userData['passThrough']) return false;
     const local = board.worldToLocal(point.clone());
     const width = boardDimensions(board).width;
     return Math.abs(local.x) < width / 2 + CLEARANCE && Math.abs(local.z) < CLEARANCE;

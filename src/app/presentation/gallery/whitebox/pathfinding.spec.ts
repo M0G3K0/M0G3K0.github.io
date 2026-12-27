@@ -16,6 +16,13 @@ describe('floor movement', () => {
     expect(stop.z).toBeGreaterThan(0.42);
     expect(safeMove(start, new THREE.Vector3(900, 1.65, 4), []).x).toBeLessThanOrEqual(500);
   });
+  it('walks through a board once it is marked pass-through', () => {
+    board.userData['passThrough'] = true;
+    const start = new THREE.Vector3(0, 1.65, 1);
+    const through = safeMove(start, new THREE.Vector3(0, 1.65, -1), [board]);
+    expect(through.z).toBeCloseTo(-1, 5);
+    board.userData['passThrough'] = false;
+  });
   it('routes around a board or stops before it', () => {
     const start = new THREE.Vector3(0, 1.65, 4);
     const end = new THREE.Vector3(0, 1.65, -4);
@@ -85,17 +92,30 @@ describe('depth layout', () => {
       }
     }
   });
-  it.each(['all', 'illust', 'movie'] as const)('keeps the %s artwork faces within 70 degrees from both entrances', filter => {
-    const selected = sizes.filter((_, index) => filter === 'all' || WORKS[index].type === filter);
-    const placements = winding(selected, 1.5);
-    const first = placements[0], nx = Math.sin(first.yaw), nz = Math.cos(first.yaw);
-    for (const entrance of [{ x: first.x + 6 * nx - 4 * nz, z: first.z + 6 * nz + 4 * nx }, { x: first.x + 8 * nx, z: first.z + 8 * nz }]) {
-      for (const p of placements) {
-        const dx = entrance.x - p.x, dz = entrance.z - p.z;
-        const cosine = (dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw)) / Math.hypot(dx, dz);
-        expect(cosine).toBeGreaterThanOrEqual(Math.cos(70 * Math.PI / 180) - 1e-9);
-      }
-    }
+  it('keeps a viewing clearance on at least one face of each board', () => {
+    const placements = winding(sizes, 1.5);
+    placements.forEach((placement, index) => {
+      const clear = ([1, -1] as const).some(side => {
+        const point = {
+          x: placement.x + Math.sin(placement.yaw) * side * 3.5,
+          z: placement.z + Math.cos(placement.yaw) * side * 3.5,
+        };
+        return placements.every((other, otherIndex) => {
+          if (otherIndex === index) return true;
+          const localX = (point.x - other.x) * Math.cos(other.yaw) - (point.z - other.z) * Math.sin(other.yaw);
+          const localZ = (point.x - other.x) * Math.sin(other.yaw) + (point.z - other.z) * Math.cos(other.yaw);
+          return !(Math.abs(localX) < sizes[otherIndex].width / 2 + 0.7 && Math.abs(localZ) < 1.1);
+        });
+      });
+      expect(clear, `board ${index} needs one open viewing face`).toBe(true);
+    });
+  });
+  it('orients boards from count, order and aspect within 80 degrees', () => {
+    const placements = winding(sizes, 1.5);
+    const yaws = placements.map(placement => placement.yaw);
+    expect(yaws.every(yaw => Math.abs(yaw) <= Math.PI * 80 / 180 + 1e-9)).toBe(true);
+    expect(Math.max(...yaws) - Math.min(...yaws)).toBeGreaterThan(Math.PI / 9);
+    expect(winding(sizes, 1.5).map(placement => placement.yaw)).toEqual(yaws);
   });
   it.each([
     { filter: 'all' as const, aspect: 1.5, fov: 54 },

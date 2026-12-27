@@ -1,3 +1,5 @@
+import { LOOP, wrapOffset } from './loop-space';
+
 // Step 3 の比較用暫定値。距離は板の最大幅と最低余白から決める。
 export const LAYOUT_SETTINGS = { gap: 1.5, columns: 5, arcAngle: Math.PI * 0.8, spiralStepAngle: Math.PI / 3, spiralRadiusFactor: 0.6, centerHeight: 1.25 } as const;
 export interface BoardSize { width: number; height: number }
@@ -41,8 +43,22 @@ const FIELD_RULE = {
   jitterX: 1.1,
   jitterZ: 1.0,
   jitterY: 0.05,
-  yaw: Math.PI / 72,
 } as const;
+
+export const YAW_RULE = {
+  startLimit: Math.PI / 4,
+  hardLimit: Math.PI * 80 / 180,
+} as const;
+
+/** Count, order and aspect decide yaw. No per-work table. */
+export function boardYaw(count: number, index: number, aspect: number): number {
+  const order = count <= 1 ? 0 : (index / (count - 1)) * 2 - 1;
+  const aspectTerm = Math.tanh((aspect - 1) * 0.95);
+  const wave = Math.sin((index + 1) * 1.73 + aspect * 0.81 + count * 0.17);
+  const mixed = Math.max(-1, Math.min(1, order * 0.46 + aspectTerm * 0.34 + wave * 0.38));
+  const yaw = mixed * YAW_RULE.startLimit;
+  return Math.max(-YAW_RULE.hardLimit, Math.min(YAW_RULE.hardLimit, yaw));
+}
 
 const unit = (id: string, salt: number): number => {
   let hash = (2166136261 ^ salt) >>> 0;
@@ -102,8 +118,282 @@ export function winding(sizes: (BoardSize & { id: string })[], gap: number, vari
       x: x + noise(size.id, 29, variation) * FIELD_RULE.jitterX,
       y: 1.35 + noise(size.id, 31, variation) * FIELD_RULE.jitterY,
       z: z + noise(size.id, 17, variation) * FIELD_RULE.jitterZ,
-      yaw: noise(size.id, 41, variation) * FIELD_RULE.yaw,
+      yaw: boardYaw(sizes.length, i, size.width / Math.max(size.height, 1e-6)),
     };
   });
-  return settle(placements, sizes, Math.max(gap, 0.9));
+  return ensureViewingClearance(settle(placements, sizes, Math.max(gap, 0.9)), sizes);
+}
+
+const VIEWING_CLEARANCE = 3.5;
+
+function facePoint(placement: Placement, side: 1 | -1, distance: number): { x: number; z: number } {
+  return {
+    x: placement.x + Math.sin(placement.yaw) * side * distance,
+    z: placement.z + Math.cos(placement.yaw) * side * distance,
+  };
+}
+
+function pointBlocked(point: { x: number; z: number }, placements: Placement[], sizes: BoardSize[], skip: number): boolean {
+  return placements.some((placement, index) => {
+    if (index === skip) return false;
+    const localX = (point.x - placement.x) * Math.cos(placement.yaw) - (point.z - placement.z) * Math.sin(placement.yaw);
+    const localZ = (point.x - placement.x) * Math.sin(placement.yaw) + (point.z - placement.z) * Math.cos(placement.yaw);
+    return Math.abs(localX) < sizes[index].width / 2 + 0.7 && Math.abs(localZ) < 1.1;
+  });
+}
+
+function faceClear(placements: Placement[], sizes: BoardSize[], index: number, side: 1 | -1): boolean {
+  return !pointBlocked(facePoint(placements[index], side, VIEWING_CLEARANCE), placements, sizes, index);
+}
+
+/** Keep at least one face of each board open for a viewing distance of about 3.5m. */
+export function ensureViewingClearance(placements: Placement[], sizes: BoardSize[]): Placement[] {
+  const next = placements.map(placement => ({ ...placement }));
+  for (let pass = 0; pass < 24; pass++) {
+    let moved = false;
+    for (let i = 0; i < next.length; i++) {
+      if (faceClear(next, sizes, i, 1) || faceClear(next, sizes, i, -1)) continue;
+      const front = facePoint(next[i], 1, VIEWING_CLEARANCE);
+      let nearest = -1, best = Infinity;
+      for (let j = 0; j < next.length; j++) {
+        if (j === i) continue;
+        const distance = Math.hypot(next[j].x - front.x, next[j].z - front.z);
+        if (distance < best) { best = distance; nearest = j; }
+      }
+      if (nearest < 0) continue;
+      const dx = next[nearest].x - next[i].x || 1;
+      const dz = next[nearest].z - next[i].z || -1;
+      const length = Math.hypot(dx, dz) || 1;
+      next[nearest].x += (dx / length) * 0.7;
+      next[nearest].z += (dz / length) * 0.7;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  return next;
+}
+
+function compressAxis(values: number[], camera: number, half: number, keep: number): number[] {
+  const deltas = values.map(value => value - camera);
+  const max = Math.max(0, ...deltas.map(delta => Math.abs(delta)));
+  if (max <= half) return values;
+  const span = Math.max(max - keep, 1e-6);
+  const target = Math.max(half - keep, 1e-6);
+  return values.map((value, index) => {
+    const delta = deltas[index];
+    const distance = Math.abs(delta);
+    if (distance <= keep) return value;
+    const scaled = keep + (distance - keep) * (target / span);
+    return camera + Math.sign(delta) * Math.min(scaled, half);
+  });
+}
+
+const HINT_DISTANCE = 22;
+const HINT_MIN = 10;
+const HINT_MAX = 28;
+const HINT_CONE = Math.PI / 5;
+
+function wrappedRelative(placement: Placement, camera: { x: number; z: number }): { x: number; z: number } {
+  return { x: wrapOffset(placement.x - camera.x), z: wrapOffset(placement.z - camera.z) };
+}
+
+function facesDirection(placement: Placement, camera: { x: number; z: number }, dir: { x: number; z: number }): boolean {
+  const relative = wrappedRelative(placement, camera);
+  const distance = Math.hypot(relative.x, relative.z);
+  if (distance < HINT_MIN || distance > HINT_MAX) return false;
+  const alignment = (relative.x * dir.x + relative.z * dir.z) / distance;
+  return alignment >= Math.cos(HINT_CONE);
+}
+
+function forwardDirection(placements: Placement[], camera: { x: number; z: number }): { x: number; z: number } {
+  const target = placements[Math.min(1, placements.length - 1)] ?? placements[0];
+  const dx = target.x - camera.x, dz = target.z - camera.z;
+  const length = Math.hypot(dx, dz) || 1;
+  return { x: dx / length, z: dz / length };
+}
+
+function lookDirections(placements: Placement[], camera: { x: number; z: number }): { x: number; z: number }[] {
+  const forward = forwardDirection(placements, camera);
+  return [forward, { x: -forward.x, z: -forward.z }, { x: -forward.z, z: forward.x }, { x: forward.z, z: -forward.x }];
+}
+
+function sectorDirections(placements: Placement[], camera: { x: number; z: number }): { x: number; z: number }[] {
+  const forward = forwardDirection(placements, camera);
+  const base = Math.atan2(forward.x, forward.z);
+  return Array.from({ length: 8 }, (_, index) => {
+    const angle = base + index * Math.PI / 4;
+    return { x: Math.sin(angle), z: Math.cos(angle) };
+  });
+}
+
+function yawForHint(dir: { x: number; z: number }): number {
+  const facing = Math.atan2(-dir.x, -dir.z);
+  const candidates = [facing, facing + Math.PI, facing - Math.PI]
+    .map(yaw => Math.atan2(Math.sin(yaw), Math.cos(yaw)))
+    .filter(yaw => Math.abs(yaw) <= YAW_RULE.hardLimit);
+  return candidates.sort((a, b) => Math.abs(a - facing) - Math.abs(b - facing))[0]
+    ?? Math.max(-YAW_RULE.hardLimit, Math.min(YAW_RULE.hardLimit, facing));
+}
+
+function pinEntrance(next: Placement[], pinned: Placement[]): Placement[] {
+  return next.map((placement, index) => index < pinned.length ? { ...pinned[index] } : placement);
+}
+
+/** Keep a fog-distance work in each look sector, without moving the entrance pair. */
+function ensureLoopPresence(placements: Placement[], camera: { x: number; z: number }): Placement[] {
+  if (placements.length < 3) return placements;
+  const next = placements.map(placement => ({ ...placement }));
+  const dirs = sectorDirections(next, camera);
+  for (const dir of dirs) {
+    if (next.some(placement => facesDirection(placement, camera, dir))) continue;
+    let best = -1, bestScore = -Infinity;
+    next.forEach((placement, index) => {
+      if (index < 2) return;
+      const coversOther = dirs.some(other => other !== dir && facesDirection(placement, camera, other)
+        && next.filter(item => facesDirection(item, camera, other)).length === 1);
+      if (coversOther) return;
+      const relative = wrappedRelative(placement, camera);
+      const distance = Math.hypot(relative.x, relative.z) || 1;
+      const alignment = (relative.x * dir.x + relative.z * dir.z) / distance;
+      const score = alignment + distance / 80;
+      if (score > bestScore) { bestScore = score; best = index; }
+    });
+    if (best < 0) {
+      next.forEach((placement, index) => {
+        if (index < 2) return;
+        const relative = wrappedRelative(placement, camera);
+        const distance = Math.hypot(relative.x, relative.z) || 1;
+        const alignment = (relative.x * dir.x + relative.z * dir.z) / distance;
+        if (alignment > bestScore) { bestScore = alignment; best = index; }
+      });
+    }
+    if (best < 0) continue;
+    next[best].x = camera.x + dir.x * HINT_DISTANCE;
+    next[best].z = camera.z + dir.z * HINT_DISTANCE;
+    next[best].yaw = yawForHint(dir);
+  }
+  return next;
+}
+
+function containInCell(placements: Placement[], camera: { x: number; z: number }, half: number): Placement[] {
+  return placements.map((placement, index) => {
+    if (index < 2) return placement;
+    return {
+      ...placement,
+      x: camera.x + Math.max(-half, Math.min(half, placement.x - camera.x)),
+      z: camera.z + Math.max(-half, Math.min(half, placement.z - camera.z)),
+    };
+  });
+}
+
+const PRESENCE_MIN = 6;
+const PRESENCE_MAX = 32;
+const PRESENCE_CONE = Math.PI / 4;
+
+function wrappedDistance(a: Placement, b: { x: number; z: number }): number {
+  return Math.hypot(wrapOffset(a.x - b.x), wrapOffset(a.z - b.z));
+}
+
+function seesPresence(placement: Placement, camera: { x: number; z: number }, dir: { x: number; z: number }): boolean {
+  const relative = wrappedRelative(placement, camera);
+  const distance = Math.hypot(relative.x, relative.z);
+  if (distance < PRESENCE_MIN || distance > PRESENCE_MAX) return false;
+  return (relative.x * dir.x + relative.z * dir.z) / distance >= Math.cos(PRESENCE_CONE);
+}
+
+function walkCameras(placements: Placement[], camera: { x: number; z: number }): { x: number; z: number }[] {
+  const forward = forwardDirection(placements, camera);
+  const cameras = [{ ...camera }];
+  for (let step = 8; step < LOOP.size; step += 8) {
+    cameras.push({ x: camera.x + forward.x * step, z: camera.z + forward.z * step });
+  }
+  return cameras;
+}
+
+function lookCovered(placements: Placement[], camera: { x: number; z: number }): boolean {
+  return sectorDirections(placements, camera).every(dir => placements.some(placement => seesPresence(placement, camera, dir)));
+}
+
+/** Spread unique works across the fog cell so a walk still meets a work in each look. */
+function spreadLoopWorks(placements: Placement[], camera: { x: number; z: number }, half: number): Placement[] {
+  if (placements.length < 8) return placements;
+  const next = placements.map(placement => ({ ...placement }));
+  const step = 16;
+  const slots: { x: number; z: number }[] = [];
+  for (let x = -half + 8; x <= half - 8 + 1e-6; x += step) {
+    for (let z = -half + 8; z <= half - 8 + 1e-6; z += step) {
+      const slot = { x: camera.x + x, z: camera.z + z };
+      if (next.slice(0, 2).every(pin => Math.hypot(slot.x - pin.x, slot.z - pin.z) > 11)) slots.push(slot);
+    }
+  }
+  const chosen = next.slice(0, 2).map(placement => ({ x: placement.x, z: placement.z }));
+  for (let index = 2; index < next.length; index++) {
+    let best = slots[0] ?? { x: next[index].x, z: next[index].z };
+    let bestScore = -Infinity;
+    for (const slot of slots) {
+      const nearest = Math.min(...chosen.map(point => Math.hypot(slot.x - point.x, slot.z - point.z)));
+      if (nearest > bestScore) { bestScore = nearest; best = slot; }
+    }
+    next[index].x = best.x;
+    next[index].z = best.z;
+    chosen.push({ x: best.x, z: best.z });
+    const used = slots.findIndex(slot => slot.x === best.x && slot.z === best.z);
+    if (used >= 0) slots.splice(used, 1);
+  }
+  return next;
+}
+
+function repairWalkPresence(placements: Placement[], camera: { x: number; z: number }, half: number): Placement[] {
+  if (placements.length < 8) return placements;
+  const next = placements.map(placement => ({ ...placement }));
+  const samples = walkCameras(next, camera);
+  for (const sample of samples) {
+    for (const dir of sectorDirections(next, sample)) {
+      if (next.some(placement => seesPresence(placement, sample, dir))) continue;
+      let best = -1, bestScore = -Infinity;
+      next.forEach((placement, index) => {
+        if (index < 2) return;
+        const soleEntrance = sectorDirections(next, camera).some(entranceDir =>
+          seesPresence(placement, camera, entranceDir)
+          && next.filter(item => seesPresence(item, camera, entranceDir)).length === 1);
+        if (soleEntrance) return;
+        const distance = wrappedDistance(placement, sample);
+        if (distance > bestScore) { bestScore = distance; best = index; }
+      });
+      if (best < 0) continue;
+      next[best].x = sample.x + dir.x * HINT_DISTANCE;
+      next[best].z = sample.z + dir.z * HINT_DISTANCE;
+      next[best].x = camera.x + Math.max(-half, Math.min(half, next[best].x - camera.x));
+      next[best].z = camera.z + Math.max(-half, Math.min(half, next[best].z - camera.z));
+      next[best].yaw = yawForHint(dir);
+    }
+  }
+  return next;
+}
+
+/** Pull a layout into the fog-sized loop cell, keeping the near entrance works in place. */
+export function fitLayoutToLoop(
+  placements: Placement[],
+  sizes: BoardSize[],
+  camera: { x: number; z: number },
+  gap: number,
+  size = LOOP.size,
+): Placement[] {
+  const half = size / 2 - LOOP.margin;
+  const pinned = placements.slice(0, Math.min(2, placements.length)).map(placement => ({ ...placement }));
+  let next = placements.map(placement => ({ ...placement }));
+  for (let pass = 0; pass < 8; pass++) {
+    const xs = compressAxis(next.map(placement => placement.x), camera.x, half, LOOP.keep);
+    const zs = compressAxis(next.map(placement => placement.z), camera.z, half, LOOP.keep);
+    next = pinEntrance(next.map((placement, index) => ({ ...placement, x: xs[index], z: zs[index] })), pinned);
+    if (pass === 0) next = pinEntrance(spreadLoopWorks(next, camera, half), pinned);
+    next = pinEntrance(ensureLoopPresence(next, camera), pinned);
+    next = pinEntrance(repairWalkPresence(next, camera, half), pinned);
+    next = pinEntrance(containInCell(ensureViewingClearance(settle(next, sizes, Math.max(gap, 0.9)), sizes), camera, half), pinned);
+    const covered = sectorDirections(next, camera).every(dir => next.some(placement => facesDirection(placement, camera, dir)))
+      && walkCameras(next, camera).every(sample => lookCovered(next, sample));
+    const inside = next.every(placement => Math.abs(placement.x - camera.x) <= half + 1e-6 && Math.abs(placement.z - camera.z) <= half + 1e-6);
+    if (covered && inside) return next;
+  }
+  return pinEntrance(containInCell(repairWalkPresence(ensureLoopPresence(next, camera), camera, half), camera, half), pinned);
 }

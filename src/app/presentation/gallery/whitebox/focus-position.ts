@@ -1,10 +1,28 @@
 import * as THREE from 'three';
 import { boardDimensions } from './board-dimensions';
+import { faceIsClear } from './board-visibility';
 
-// 目線高さを保ち、縦横どちらの上限にも収まる最も近い正面の鑑賞位置。
-export function focusPosition(camera: THREE.PerspectiveCamera, board: THREE.Mesh, heightLimit: number, widthLimit: number): THREE.Vector3 {
+export function nearerFaceNormal(camera: THREE.PerspectiveCamera, board: THREE.Mesh): THREE.Vector3 {
+  const front = new THREE.Vector3(0, 0, 1).transformDirection(board.matrixWorld);
+  const center = board.getWorldPosition(new THREE.Vector3());
+  return camera.position.clone().sub(center).dot(front) >= 0 ? front : front.negate();
+}
+
+/** Prefer a face with no other artwork in front; otherwise keep the nearer face. */
+export function focusFaceNormal(camera: THREE.PerspectiveCamera, board: THREE.Mesh, boards: THREE.Mesh[]): THREE.Vector3 {
+  const nearer = nearerFaceNormal(camera, board);
+  const other = nearer.clone().negate();
+  const nearerSide: 1 | -1 = nearer.dot(new THREE.Vector3(0, 0, 1).transformDirection(board.matrixWorld)) >= 0 ? 1 : -1;
+  const otherSide: 1 | -1 = nearerSide === 1 ? -1 : 1;
+  if (faceIsClear(board, boards, nearerSide)) return nearer;
+  if (faceIsClear(board, boards, otherSide)) return other;
+  return nearer;
+}
+
+// 目線高さを保ち、縦横どちらの上限にも収まる最も近い面の鑑賞位置。
+export function focusPosition(camera: THREE.PerspectiveCamera, board: THREE.Mesh, heightLimit: number, widthLimit: number, boards: THREE.Mesh[] = [board]): THREE.Vector3 {
   const { width, height } = boardDimensions(board);
-  const normal = new THREE.Vector3(0, 0, 1).transformDirection(board.matrixWorld);
+  const normal = focusFaceNormal(camera, board, boards);
   const center = board.getWorldPosition(new THREE.Vector3());
   const probe = camera.clone();
   const corners = [-1, 1].flatMap(x => [-1, 1].map(y =>
@@ -37,5 +55,5 @@ export function focusPosition(camera: THREE.PerspectiveCamera, board: THREE.Mesh
 // 展示順の隣を画面に入れるための後退はしない。正面の鑑賞位置を使う。
 export function focusWithNeighbors(camera: THREE.PerspectiveCamera, boards: THREE.Mesh[], index: number): THREE.Vector3 {
   const board = boards[index];
-  return focusPosition(camera, board, 0.58, 0.70);
+  return focusPosition(camera, board, 0.58, 0.70, boards);
 }
