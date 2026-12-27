@@ -35,6 +35,7 @@ import { EdgeFinish } from './board-finish';
               @if (position()) {
                 <button type="button" (click)="command('previous')" aria-label="前の作品">‹ <span>PREV</span></button>
                 <button type="button" (click)="command('next')" aria-label="次の作品"><span>NEXT</span> ›</button>
+                <button type="button" class="zoom-access" (click)="openZoom()" aria-label="Enlarge image">ZOOM</button>
               }
               @if (!position()) {
                 <button type="button" (click)="touring() ? stopTour() : startTour()">{{ touring() ? '■ STOP' : '▶ TOUR' }}</button>
@@ -99,6 +100,8 @@ import { EdgeFinish } from './board-finish';
     .options { position:absolute; bottom:48px; left:0; width:min(340px,calc(100vw - 32px)); padding:8px; border-left:1px solid currentColor; background:var(--surface); }
     .mobile-actions { display:none; }
     .index { position:absolute; right:24px; bottom:24px; text-align:right; font-size:13px; } .index > span { font-size:36px; font-weight:200; } .index small { display:block; font-size:9px; letter-spacing:.1em; }
+    .zoom-access { position:absolute; width:1px; height:1px; padding:0; min-width:0; min-height:0; overflow:hidden; clip-path:inset(50%); }
+    .zoom-access:focus-visible { position:static; width:auto; height:auto; clip-path:none; overflow:visible; min-width:40px; min-height:40px; padding:5px 8px; }
     .zoom { position:absolute; inset:0; z-index:5; background:rgba(10,16,20,.95); display:grid; grid-template-rows:auto 1fr auto; color:white; }
     .zoom button { justify-self:end; margin:12px; padding:10px; }
     .zoom-view { overflow:auto; display:grid; place-items:center; touch-action:none; }
@@ -153,7 +156,15 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); });
     this.engine.setZoomListener(() => this.openZoom());
     queueMicrotask(() => this.quality.set(this.engine!.initialQuality));
-    window.addEventListener('keydown', event => { this.wake(); if (event.key === 'Escape' && this.zoomUrl()) this.closeZoom(); }, { signal: this.activity.signal });
+    window.addEventListener('keydown', event => {
+      this.wake();
+      if (event.key === 'Escape' && this.zoomUrl()) this.closeZoom();
+      if (event.key === 'Enter' && this.position() && !this.zoomUrl()) {
+        if (event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|BUTTON|A|SELECT)$/.test(event.target.tagName)) return;
+        event.preventDefault();
+        this.openZoom();
+      }
+    }, { signal: this.activity.signal });
     this.wake();
   }
   wake(): void { this.idle.set(false); clearTimeout(this.timer); this.timer = setTimeout(() => this.idle.set(true), 4000); }

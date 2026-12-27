@@ -97,7 +97,12 @@ describe('depth layout', () => {
       }
     }
   });
-  it.each(['all', 'illust', 'movie'] as const)('can focus every %s work in the depth layout without losing the tour', filter => {
+  it.each([
+    { filter: 'all' as const, aspect: 1.5, fov: 54 },
+    { filter: 'illust' as const, aspect: 1.5, fov: 54 },
+    { filter: 'movie' as const, aspect: 1.5, fov: 54 },
+    { filter: 'movie' as const, aspect: 390 / 844, fov: 70 },
+  ])('can focus every $filter work at aspect $aspect without losing the tour', ({ filter, aspect, fov }) => {
     const selected = sizes.filter((_, index) => filter === 'all' || WORKS[index].type === filter);
     const placements = winding(selected, 1.5);
     const boards = placements.map((placement) => {
@@ -107,7 +112,7 @@ describe('depth layout', () => {
       board.updateMatrixWorld();
       return board;
     });
-    const camera = new THREE.PerspectiveCamera(54, 1.5, 0.1, 800);
+    const camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 800);
     camera.position.set(0, 1.65, 6);
     const navigation = new Navigation(camera, boards);
     const seen: number[] = [];
@@ -117,6 +122,28 @@ describe('depth layout', () => {
     expect(seen.filter(i => i >= 0)).toEqual(boards.map((_, i) => i));
     expect(seen).not.toContain(-1);
     expect(navigation.isTouring()).toBe(false);
+  });
+  it('moves from the second movie to the third on a 390×844 screen', () => {
+    const selected = sizes.filter((_, index) => WORKS[index].type === 'movie');
+    const placements = winding(selected, 1.5);
+    const boards = placements.map((placement, i) => {
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(selected[i].width, 2));
+      board.position.set(placement.x, placement.y, placement.z);
+      board.rotation.y = placement.yaw;
+      board.updateMatrixWorld();
+      return board;
+    });
+    const camera = new THREE.PerspectiveCamera(70, 390 / 844, 0.1, 800);
+    camera.position.set(0, 1.65, 6);
+    const navigation = new Navigation(camera, boards);
+    const seen: number[] = [];
+    navigation.setSelectionListener(index => seen.push(index));
+    navigation.command({ type: 'focus', index: 1 });
+    for (let i = 0; i < 200; i++) navigation.update(0.05);
+    expect(seen.at(-1)).toBe(1);
+    navigation.command({ type: 'next' });
+    for (let i = 0; i < 200; i++) navigation.update(0.05);
+    expect(seen.at(-1)).toBe(2);
   });
 
 });
