@@ -163,9 +163,13 @@ export class WhiteboxEngine {
     const first = this.activeBoards[0];
     const normal = new THREE.Vector3(0, 0, 1).transformDirection(first.matrixWorld);
     const position = first.position.clone().addScaledVector(normal, this.camera.aspect < 0.8 ? 8 : 6);
+    if (this.camera.aspect >= 0.8) {
+      const tangent = new THREE.Vector3(normal.z, 0, -normal.x);
+      position.addScaledVector(tangent, -4);
+    }
     position.y = 1.65;
     const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
-    const target = first.position.clone().lerp(next.position, 0.7);
+    const target = this.camera.aspect < 0.8 ? first.position.clone().lerp(next.position, 0.7) : next.position.clone();
     this.navigation.reset(position, target);
   }
 
