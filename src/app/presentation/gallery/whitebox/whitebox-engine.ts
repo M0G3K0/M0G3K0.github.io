@@ -6,6 +6,7 @@ import { WORKS } from '../../../domain/works/works';
 import { ILLUST_RATIOS } from './board-sizes';
 import { boardDimensions } from './board-dimensions';
 import { BOARD_THICKNESS, EdgeFinish, backingMaterials, createGlassEdgeMaterial, createMatteBoardMaterial, createMistEnvironmentMap } from './board-finish';
+import { hitsThrough, proximityOpacity } from './proximity-fade';
 
 // 配置は画像の実寸比を使い、縦横を引き伸ばさない。
 let illustIndex = 0;
@@ -93,7 +94,7 @@ export class WhiteboxEngine {
         texture.needsUpdate = true;
       });
       texture.colorSpace = THREE.SRGBColorSpace;
-      const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+      const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, transparent: true, opacity: 1 });
       // 作品の色を大きく変えず、上からの柔らかい光を薄く加える。
       material.onBeforeCompile = shader => {
         shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
@@ -204,9 +205,13 @@ export class WhiteboxEngine {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1), this.camera);
-    const hit = raycaster.intersectObjects(this.activeBoards)[0];
-    if (hit) {
-      const index = this.activeBoards.indexOf(hit.object as THREE.Mesh);
+    const hits = raycaster.intersectObjects(this.activeBoards);
+    for (const hit of hits) {
+      const board = hit.object as THREE.Mesh;
+      const index = this.activeBoards.indexOf(board);
+      if (index < 0) continue;
+      const opacity = (board.material as THREE.MeshBasicMaterial).opacity;
+      if (index !== this.selected && hitsThrough(opacity)) continue;
       if (index === this.selected && this.navigation.isFocusSettled()) { this.zoomListener?.(); return; }
       this.command({ type: 'focus', index });
       return;
@@ -233,6 +238,7 @@ export class WhiteboxEngine {
     const delta = this.previousTime ? (time - this.previousTime) / 1000 : 0;
     this.previousTime = time;
     if (!this.paused) this.navigation.update(delta);
+    this.updateProximityFade();
     this.environment.update(this.boards, this.camera, this.paused ? 0 : delta);
     this.renderer.render(this.scene, this.camera);
     this.drawMap();
@@ -244,6 +250,18 @@ export class WhiteboxEngine {
       this.frames = 0;
       this.elapsed = 0;
     }
+  }
+
+  private updateProximityFade(): void {
+    this.boards.forEach(board => {
+      const focused = this.selected >= 0 && board === this.activeBoards[this.selected];
+      const opacity = proximityOpacity(this.camera.position.distanceTo(board.position), focused);
+      const material = board.material as THREE.MeshBasicMaterial;
+      material.opacity = opacity;
+      material.depthWrite = opacity > 0.98;
+      const backing = board.children[0];
+      if (backing) backing.visible = opacity > 0.98;
+    });
   }
 
   private drawMap(): void {
