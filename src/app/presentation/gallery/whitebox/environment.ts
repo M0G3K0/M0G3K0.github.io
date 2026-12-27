@@ -34,6 +34,16 @@ export class Environment {
   private readonly mirrored = new THREE.Group();
   private readonly mirrors: THREE.Mesh[] = [];
   private readonly mirrorMaterials: THREE.MeshBasicMaterial[] = [];
+  private readonly rippleMaterial = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { strength: { value: 0 } },
+    vertexShader: 'varying vec2 p; void main(){ p=uv*2.0-1.0; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: 'varying vec2 p; uniform float strength; void main(){ float r=length(p); float ring=smoothstep(0.72,0.84,r)*(1.0-smoothstep(0.84,1.0,r)); gl_FragColor=vec4(0.58,0.68,0.72,ring*strength); }',
+  });
+  private readonly ripple = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.rippleMaterial);
+  private readonly lastRipplePosition = new THREE.Vector3();
+  private rippleAge = 2;
+  private rippleInitialized = false;
   private quality: Quality = 'standard';
 
   constructor(private readonly scene: THREE.Scene, boards: THREE.Mesh[]) {
@@ -44,8 +54,13 @@ export class Environment {
     // Reflector の既定の overlay 合成は明るい床で反射が消えるため、床色と反射画像を混ぜる。
     const reflectorMaterial = this.reflector.material as THREE.ShaderMaterial;
     reflectorMaterial.fragmentShader = reflectorMaterial.fragmentShader.replace(
-      'blendOverlay( base.rgb, color )', 'mix( color, (base.rgb + texture2DProj(tDiffuse, vUv + vec4(0.0015 * vUv.w, 0.0, 0.0, 0.0)).rgb + texture2DProj(tDiffuse, vUv - vec4(0.0015 * vUv.w, 0.0, 0.0, 0.0)).rgb) / 3.0, 0.45 )',
-    );
+      'vec4 base = texture2DProj( tDiffuse, vUv );',
+      'vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.x += (sin(y * 210.0) * 0.004 + sin(y * 437.0) * 0.002) * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) + texture2DProj(tDiffuse, waveUv + vec4(0.004 * vUv.w, 0.001 * vUv.w, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(0.004 * vUv.w, 0.001 * vUv.w, 0.0, 0.0))) / 3.0;',
+    ).replace('blendOverlay( base.rgb, color )', 'mix( color, base.rgb, 0.25 )');
+    this.floorMaterial.onBeforeCompile = shader => {
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 waterWorld;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nwaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 waterWorld;').replace('#include <color_fragment>', '#include <color_fragment>\nfloat waterDistance = clamp(distance(cameraPosition.xz, waterWorld.xz) / 65.0, 0.0, 1.0); diffuseColor.rgb *= mix(0.97, 1.0, waterDistance);');
+    };
     // 床の範囲だけに鏡像を描き、実際の板による深度遮蔽は維持する。
     this.floorMaterial.stencilWrite = true;
     this.floorMaterial.stencilRef = 1;
@@ -78,13 +93,17 @@ export class Environment {
     shadowCanvas.width = shadowCanvas.height = 128;
     const shadowContext = shadowCanvas.getContext('2d')!;
     const gradient = shadowContext.createRadialGradient(64, 64, 0, 64, 64, 64);
-    gradient.addColorStop(0, 'rgba(80,100,110,.32)');
+    gradient.addColorStop(0, 'rgba(80,100,110,.30)');
+    gradient.addColorStop(0.45, 'rgba(80,100,110,.12)');
     gradient.addColorStop(1, 'rgba(80,100,110,0)');
     shadowContext.fillStyle = gradient;
     shadowContext.fillRect(0, 0, 128, 128);
     this.shadowTexture = new THREE.CanvasTexture(shadowCanvas);
     this.shadowMaterial = new THREE.MeshBasicMaterial({ map: this.shadowTexture, transparent: true, depthWrite: false, opacity: 0.5 });
     scene.add(this.particles, this.nearParticles, this.mirrored);
+    this.ripple.rotation.x = -Math.PI / 2;
+    this.ripple.position.y = 0.025;
+    scene.add(this.ripple);
     boards.forEach(board => {
       const shadow = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
       shadow.rotation.x = -Math.PI / 2;
@@ -92,7 +111,18 @@ export class Environment {
       scene.add(shadow);
       this.shadows.push(shadow);
       const source = board.material as THREE.MeshBasicMaterial;
-      const material = new THREE.MeshBasicMaterial({ map: source.map, side: THREE.DoubleSide, transparent: true, opacity: MODES.light.reflection, depthWrite: false });
+      const material = new THREE.MeshBasicMaterial({ map: source.map, side: THREE.DoubleSide, transparent: true, opacity: 0.15, depthWrite: false });
+      material.onBeforeCompile = shader => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+          #ifdef USE_MAP
+            vec2 waterUv = vMapUv;
+            waterUv.x += sin(waterUv.y * 175.0) * 0.015 + sin(waterUv.y * 397.0) * 0.006;
+            vec4 sampledDiffuseColor = (texture2D(map, clamp(waterUv, 0.0, 1.0)) + texture2D(map, clamp(waterUv + vec2(0.008, 0.004), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(0.008, 0.004), 0.0, 1.0))) / 3.0;
+            float feather = smoothstep(0.0, 0.10, vMapUv.x) * smoothstep(0.0, 0.10, 1.0 - vMapUv.x) * smoothstep(0.0, 0.16, vMapUv.y) * smoothstep(0.0, 0.12, 1.0 - vMapUv.y);
+            sampledDiffuseColor.a *= feather;
+            diffuseColor *= sampledDiffuseColor;
+          #endif`);
+      };
       material.stencilWrite = true;
       material.stencilRef = 1;
       material.stencilFunc = THREE.EqualStencilFunc;
@@ -113,7 +143,19 @@ export class Environment {
     this.particles.geometry.setDrawRange(0, COUNTS[quality]);
     this.nearParticles.geometry.setDrawRange(0, quality === 'high' ? 150 : quality === 'standard' ? 80 : 25);
   }
-  update(boards: THREE.Mesh[]): void {
+  update(boards: THREE.Mesh[], camera: THREE.Camera, delta: number): void {
+    if (!this.rippleInitialized) { this.lastRipplePosition.copy(camera.position); this.rippleInitialized = true; }
+    if (Math.hypot(camera.position.x - this.lastRipplePosition.x, camera.position.z - this.lastRipplePosition.z) > 0.8) {
+      this.lastRipplePosition.copy(camera.position);
+      const ahead = camera.getWorldDirection(new THREE.Vector3());
+      ahead.y = 0;
+      ahead.normalize();
+      this.ripple.position.set(camera.position.x + ahead.x * 2, 0.025, camera.position.z + ahead.z * 2);
+      this.rippleAge = 0;
+    }
+    this.rippleAge = Math.min(2, this.rippleAge + Math.min(delta, 0.05));
+    this.ripple.scale.setScalar(0.2 + this.rippleAge * 1.1);
+    this.rippleMaterial.uniforms['strength'].value = 0.07 * (1 - this.rippleAge / 2);
     boards.forEach((board, i) => {
       this.shadows[i].visible = board.visible;
       this.shadows[i].position.set(board.position.x, 0.015, board.position.z);
@@ -139,6 +181,8 @@ export class Environment {
     this.shadowGeometry.dispose();
     this.shadowMaterial.dispose();
     this.shadowTexture.dispose();
+    this.ripple.geometry.dispose();
+    this.rippleMaterial.dispose();
     this.mirrorMaterials.forEach(material => material.dispose());
   }
 }

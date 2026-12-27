@@ -203,7 +203,7 @@ export class WhiteboxEngine {
     const delta = this.previousTime ? (time - this.previousTime) / 1000 : 0;
     this.previousTime = time;
     if (!this.paused) this.navigation.update(delta);
-    this.environment.update(this.boards);
+    this.environment.update(this.boards, this.camera, this.paused ? 0 : delta);
     this.renderer.render(this.scene, this.camera);
     this.drawMap();
     this.elapsed += delta;
