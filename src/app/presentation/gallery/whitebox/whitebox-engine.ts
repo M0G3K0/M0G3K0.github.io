@@ -14,8 +14,6 @@ const imageUrl = (index: number): string => {
   const work = WORKS[index];
   return work.image ? new URL(work.image, document.baseURI).href : `https://i.ytimg.com/vi/${work.youtubeId}/mqdefault.jpg`;
 };
-export type WorkFilter = 'all' | 'illust' | 'movie';
-
 export class WhiteboxEngine {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(54, 1, 0.1, 800);
@@ -28,7 +26,6 @@ export class WhiteboxEngine {
   private activeBoards: THREE.Mesh[] = [];
   private layout: LayoutName | 'winding' = 'winding';
   private variation = 1;
-  private filter: WorkFilter = 'all';
   private edgeFinish: EdgeFinish = 'glass';
   private readonly matteBoardMaterial = createMatteBoardMaterial();
   private readonly glassEdgeMaterial = createGlassEdgeMaterial();
@@ -161,7 +158,6 @@ export class WhiteboxEngine {
   setTourListener(listener: (active: boolean) => void): void { this.navigation.setTourListener(listener); }
   startTour(): void { this.navigation.startTour(); }
   stopTour(): void { this.navigation.stopTour(); }
-  setFilter(filter: WorkFilter): void { this.filter = filter; this.rebuildLayout(); }
   setLayout(name: LayoutName | 'winding'): void { this.layout = name; this.rebuildLayout(); }
 
   setVariation(value: number): void { this.variation = value; this.rebuildLayout(); }
@@ -169,10 +165,8 @@ export class WhiteboxEngine {
   private rebuildLayout(): void {
     const restartTour = this.navigation.isTouring();
     this.navigation.stopTour();
-    this.activeBoards = this.boards.filter((board, i) => {
-      board.visible = this.filter === 'all' || WORKS[i].type === this.filter;
-      return board.visible;
-    });
+    this.activeBoards = [...this.boards];
+    this.boards.forEach(board => { board.visible = true; });
     const sizes = this.activeBoards.map(board => {
       const { width, height } = boardDimensions(board);
       const index = this.boards.indexOf(board);
