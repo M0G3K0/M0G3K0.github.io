@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 
-// FogExp2 density 0.055 では 24m 前後で作品が霧に溶ける。境界の切り替えはその奥で行う。
+// FogExp2 density 0.055 では 36m 前後で残り約2%。境界の切り替えはその距離で行う。
 export const LOOP = {
-  size: 52,
+  size: 72,
   fogDensity: 0.055,
+  margin: 1.5,
+  keep: 18,
+  overflow: 8,
 } as const;
 
 export function wrapOffset(delta: number, size = LOOP.size): number {

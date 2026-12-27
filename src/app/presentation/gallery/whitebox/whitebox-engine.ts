@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LAYOUTS, LAYOUT_SETTINGS, LayoutName, winding } from './layouts';
+import { LAYOUTS, LAYOUT_SETTINGS, LayoutName, fitLayoutToLoop, winding } from './layouts';
 import { Command, Navigation, NavigationInput } from './navigation';
 import { Environment, Quality, selectQuality } from './environment';
 import { WORKS } from '../../../domain/works/works';
@@ -189,7 +189,8 @@ export class WhiteboxEngine {
       const index = this.boards.indexOf(board);
       return { width, height, id: WORKS[index].image ?? WORKS[index].youtubeId ?? String(index) };
     });
-    const placements = this.layout === 'winding' ? winding(sizes, LAYOUT_SETTINGS.gap, this.variation) : LAYOUTS[this.layout].place(sizes, LAYOUT_SETTINGS.gap);
+    const raw = this.layout === 'winding' ? winding(sizes, LAYOUT_SETTINGS.gap, this.variation) : LAYOUTS[this.layout].place(sizes, LAYOUT_SETTINGS.gap);
+    const placements = fitLayoutToLoop(raw, sizes, this.camera.position, LAYOUT_SETTINGS.gap);
     placements.forEach((placement, i) => {
       this.activeBoards[i].position.set(placement.x, placement.y, placement.z);
       this.activeBoards[i].rotation.set(0, placement.yaw, 0);
@@ -213,8 +214,8 @@ export class WhiteboxEngine {
     const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
     const target = this.camera.aspect < 0.8 ? first.position.clone().lerp(next.position, 0.25) : next.position.clone();
     this.navigation.reset(position, target);
-    wrapBoards(this.activeBoards, this.camera.position);
-    this.scene.updateMatrixWorld(true);
+    this.rebuildLayout();
+    this.navigation.reset(position, target);
   }
 
   command(command: Command): void { if (!this.paused) this.navigation.command(command); }
@@ -317,14 +318,6 @@ export class WhiteboxEngine {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.strokeStyle = ctx.fillStyle = '#222222';
     ctx.lineWidth = 1;
-    if (points.length > 1) {
-      ctx.save();
-      ctx.globalAlpha = 0.22;
-      ctx.beginPath();
-      points.forEach((p, i) => { if (i === 0) ctx.moveTo(x(p.x), y(p.z)); else ctx.lineTo(x(p.x), y(p.z)); });
-      ctx.stroke();
-      ctx.restore();
-    }
     points.forEach((p, i) => {
       ctx.beginPath(); ctx.arc(x(p.x), y(p.z), i === this.selected ? 4 : 2, 0, Math.PI * 2);
       if (i === this.selected) ctx.stroke(); else ctx.fill();
