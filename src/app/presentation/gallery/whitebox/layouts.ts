@@ -23,3 +23,87 @@ const spiral: Layout = (sizes, gap) => {
 };
 export const LAYOUTS = { rows: { label: 'A: 列配置', place: rows }, arc: { label: 'B: 円弧配置', place: arc }, circles: { label: 'C: 同心円配置', place: circles }, spiral: { label: 'D: 螺旋配置', place: spiral } } satisfies Record<string, { label: string; place: Layout }>;
 export type LayoutName = keyof typeof LAYOUTS;
+
+// 入口の二点と、V 字前（fb943dc）の散らばりを基準にした平面上の場。点数ごとの手指定はしない。
+const FIELD_RULE = {
+  frontX: 5.4,
+  frontZ: -4.2,
+  secondX: 2.6,
+  secondZ: -13.3,
+  fieldStart: 18,
+  fieldDepth: 8,
+  depthGrow: 2.55,
+  halfWidth: 12,
+  widthGrow: 5.7,
+  r2x: 0.7548776662466927,
+  r2z: 0.5698402909980532,
+  hashMix: 0.42,
+  jitterX: 1.1,
+  jitterZ: 1.0,
+  jitterY: 0.05,
+  yaw: Math.PI / 72,
+} as const;
+
+const unit = (id: string, salt: number): number => {
+  let hash = (2166136261 ^ salt) >>> 0;
+  for (const c of id) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619) >>> 0;
+  return hash / 4294967295;
+};
+
+const noise = (id: string, salt: number, variation: number): number => {
+  let hash = (2166136261 ^ salt) >>> 0;
+  for (const c of id) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619) >>> 0;
+  return (hash / 4294967295 * 2 - 1) * Math.max(0, Math.min(1, variation));
+};
+
+const separatedEnough = (a: Placement, b: Placement, widthA: number, widthB: number, gap: number) =>
+  Math.hypot(a.x - b.x, a.z - b.z) >= (widthA + widthB) / 2 + gap;
+
+function settle(placements: Placement[], sizes: BoardSize[], gap: number): Placement[] {
+  const next = placements.map(placement => ({ ...placement }));
+  for (let pass = 0; pass < 36; pass++) {
+    let moved = false;
+    for (let i = 0; i < next.length; i++) for (let j = i + 1; j < next.length; j++) {
+      if (separatedEnough(next[i], next[j], sizes[i].width, sizes[j].width, gap)) continue;
+      const dx = next[j].x - next[i].x || (j % 2 === 0 ? 1 : -1);
+      const dz = next[j].z - next[i].z || -1;
+      const length = Math.hypot(dx, dz) || 1;
+      next[j].x += (dx / length) * 0.85;
+      next[j].z += (dz / length) * 0.85 - 0.35;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  return next;
+}
+
+const fract = (value: number): number => value - Math.floor(value);
+
+// 点数・縦横比・順番から位置を決め、ゆらぎは作品 ID から決める。奥行きは順番に積まず、平面に散らす。
+export function winding(sizes: (BoardSize & { id: string })[], gap: number, variation = 1): Placement[] {
+  if (!sizes.length) return [];
+  const rear = Math.max(0, sizes.length - 2);
+  const halfWidth = FIELD_RULE.halfWidth + Math.sqrt(rear) * FIELD_RULE.widthGrow;
+  const fieldDepth = FIELD_RULE.fieldDepth + rear * FIELD_RULE.depthGrow;
+  const placements = sizes.map((size, i) => {
+    let x: number = FIELD_RULE.frontX;
+    let z: number = FIELD_RULE.frontZ;
+    if (i === 1) {
+      x = FIELD_RULE.secondX;
+      z = FIELD_RULE.secondZ;
+    } else if (i > 1) {
+      const t = i - 1;
+      const u = fract(t * FIELD_RULE.r2x + unit(size.id, 23) * FIELD_RULE.hashMix);
+      const v = fract(t * FIELD_RULE.r2z + unit(size.id, 17) * FIELD_RULE.hashMix);
+      x = (u * 2 - 1) * halfWidth;
+      z = -FIELD_RULE.fieldStart - v * fieldDepth;
+    }
+    return {
+      x: x + noise(size.id, 29, variation) * FIELD_RULE.jitterX,
+      y: 1.35 + noise(size.id, 31, variation) * FIELD_RULE.jitterY,
+      z: z + noise(size.id, 17, variation) * FIELD_RULE.jitterZ,
+      yaw: noise(size.id, 41, variation) * FIELD_RULE.yaw,
+    };
+  });
+  return settle(placements, sizes, Math.max(gap, 0.9));
+}

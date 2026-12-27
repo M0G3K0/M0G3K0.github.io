@@ -1,18 +1,24 @@
 import * as THREE from 'three';
-import { LAYOUTS, LAYOUT_SETTINGS, LayoutName } from './layouts';
+import { LAYOUTS, LAYOUT_SETTINGS, LayoutName, winding } from './layouts';
 import { Command, Navigation, NavigationInput } from './navigation';
-import { Environment, EnvironmentMode, Quality, selectQuality } from './environment';
+import { Environment, Quality, selectQuality } from './environment';
 import { WORKS } from '../../../domain/works/works';
+import { ILLUST_RATIOS } from './board-sizes';
+import { boardDimensions } from './board-dimensions';
+import { BOARD_THICKNESS, EdgeFinish, backingMaterials, createGlassEdgeMaterial, createMatteBoardMaterial, createMistEnvironmentMap } from './board-finish';
 
-// Step 1 の検証用寸法。最終的な作品配置や作品データとは独立させる。
-const ILLUST_RATIOS = [1.44, 1.13, 1.06, 2.29, 1.44, 1.43, 1.06, 0.68, 0.71, 0.94];
+// 配置は画像の実寸比を使い、縦横を引き伸ばさない。
 let illustIndex = 0;
 const RATIOS = WORKS.map(work => work.type === 'movie' ? 16 / 9 : ILLUST_RATIOS[illustIndex++]);
+const imageUrl = (index: number): string => {
+  const work = WORKS[index];
+  return work.image ? new URL(work.image, document.baseURI).href : `https://i.ytimg.com/vi/${work.youtubeId}/mqdefault.jpg`;
+};
 export type WorkFilter = 'all' | 'illust' | 'movie';
 
 export class WhiteboxEngine {
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  private readonly camera = new THREE.PerspectiveCamera(54, 1, 0.1, 800);
   private readonly renderer: THREE.WebGLRenderer;
   private readonly navigation: Navigation;
   private readonly environment: Environment;
@@ -20,14 +26,22 @@ export class WhiteboxEngine {
   private readonly input: NavigationInput;
   private readonly boards: THREE.Mesh[] = [];
   private activeBoards: THREE.Mesh[] = [];
-  private layout: LayoutName = 'rows';
+  private layout: LayoutName | 'winding' = 'winding';
+  private variation = 1;
   private filter: WorkFilter = 'all';
+  private edgeFinish: EdgeFinish = 'glass';
+  private readonly matteBoardMaterial = createMatteBoardMaterial();
+  private readonly glassEdgeMaterial = createGlassEdgeMaterial();
+  private readonly mistEnvironment = createMistEnvironmentMap();
+  private mistPmrem?: THREE.WebGLRenderTarget;
   private readonly observer: ResizeObserver;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly textures: THREE.Texture[] = [];
   private mapCanvas?: HTMLCanvasElement;
-  private mapDark = false;
+  private paused = false;
+  private selected = -1;
+  private zoomListener?: () => void;
   private previousTime = 0;
   private elapsed = 0;
   private frames = 0;
@@ -36,7 +50,14 @@ export class WhiteboxEngine {
     this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.scene.background = new THREE.Color('#eeeeee');
-    this.camera.position.set(0, 16, 25);
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.mistPmrem = pmrem.fromCubemap(this.mistEnvironment);
+    this.glassEdgeMaterial.envMap = this.mistPmrem.texture;
+    pmrem.dispose();
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get('debug') === '1' ? params.get('edges') : null;
+    if (requested === 'matte' || requested === 'glass') this.edgeFinish = requested;
+    this.camera.position.set(0, 1.65, 5);
     this.camera.lookAt(0, 1, -5);
     this.makeScene();
     this.environment = new Environment(this.scene, this.boards);
@@ -52,31 +73,44 @@ export class WhiteboxEngine {
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(container);
     this.resize();
-    this.setLayout('rows');
+    this.setLayout('winding');
     this.resetView();
     this.renderer.setAnimationLoop((time) => this.render(time));
   }
 
   private makeScene(): void {
+    const loader = new THREE.TextureLoader();
     RATIOS.forEach((ratio, index) => {
       const height = 2;
       const geometry = new THREE.PlaneGeometry(height * ratio, height);
-      const label = document.createElement('canvas');
-      label.width = Math.round(512 * ratio);
-      label.height = 512;
-      const ctx = label.getContext('2d');
-      if (!ctx) throw new Error('作品番号を描画できません');
-      ctx.fillStyle = '#fafafa';
-      ctx.fillRect(0, 0, label.width, label.height);
-      ctx.fillStyle = '#555555';
-      ctx.font = '120px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(index + 1).padStart(2, '0'), label.width / 2, label.height / 2);
-      const texture = new THREE.CanvasTexture(label);
+      const texture: THREE.Texture = loader.load(imageUrl(index), undefined, undefined, () => {
+        // ネットワークや画像の読み込みに失敗した場合も選択・移動できる。
+        const fallback = document.createElement('canvas');
+        fallback.width = 512; fallback.height = Math.round(512 / ratio);
+        const ctx = fallback.getContext('2d');
+        if (!ctx) return;
+        ctx.fillStyle = '#d5e0e4'; ctx.fillRect(0, 0, fallback.width, fallback.height);
+        ctx.fillStyle = '#29383e'; ctx.font = '24px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(WORKS[index].type === 'movie' ? 'VIDEO' : 'IMAGE', fallback.width / 2, fallback.height / 2);
+        texture.image = fallback;
+        texture.needsUpdate = true;
+      });
       texture.colorSpace = THREE.SRGBColorSpace;
       const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+      // 作品の色を大きく変えず、上からの柔らかい光を薄く加える。
+      material.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
+          .replace('#include <uv_vertex>', '#include <uv_vertex>\nartworkHeight = uv.y;');
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.92, 1.0, clamp(artworkHeight, 0.0, 1.0));');
+      };
       const board = new THREE.Mesh(geometry, material);
+      board.userData['artworkSize'] = { width: height * ratio, height };
+      const backingGeometry = new THREE.BoxGeometry(height * ratio, height, BOARD_THICKNESS);
+      const backing = new THREE.Mesh(backingGeometry, backingMaterials(this.edgeFinish, this.matteBoardMaterial, this.glassEdgeMaterial));
+      backing.position.z = -0.017;
+      board.add(backing);
+      this.geometries.push(backingGeometry);
       this.scene.add(board);
       this.boards.push(board);
       this.geometries.push(geometry);
@@ -85,23 +119,52 @@ export class WhiteboxEngine {
     });
   }
 
-  setMode(mode: EnvironmentMode): void { this.mapDark = mode === 'dark'; this.environment.setMode(mode); }
   setQuality(quality: Quality): void { this.environment.setQuality(quality); }
+  setEdgeFinish(finish: EdgeFinish): void {
+    this.edgeFinish = finish;
+    const materials = backingMaterials(finish, this.matteBoardMaterial, this.glassEdgeMaterial);
+    this.boards.forEach(board => {
+      const backing = board.children[0] as THREE.Mesh | undefined;
+      if (backing) backing.material = materials;
+    });
+  }
+  getEdgeFinish(): EdgeFinish { return this.edgeFinish; }
 
+  getFocusedImage(position: number): string | null {
+    const board = this.activeBoards[position - 1];
+    const index = board ? this.boards.indexOf(board) : -1;
+    if (index < 0) return null;
+    const image = (board?.material as THREE.MeshBasicMaterial).map?.image;
+    return image instanceof HTMLCanvasElement ? image.toDataURL() : imageUrl(index);
+  }
+
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (paused) { this.navigation.stopTour(); this.input.clear(); }
+  }
   setMap(canvas: HTMLCanvasElement): void { this.mapCanvas = canvas; }
-  setSelectionListener(listener: (position: number, total: number, title: string) => void): void {
+  setZoomListener(listener: () => void): void { this.zoomListener = listener; }
+  setSelectionListener(listener: (position: number, total: number, title: string, kind: string) => void): void {
     this.navigation.setSelectionListener(index => {
+      this.selected = index;
+      this.boards.forEach((item, i) => {
+        const material = item.material as THREE.MeshBasicMaterial;
+        const fog = item !== this.activeBoards[index];
+        if (material.fog !== fog) { material.fog = fog; material.needsUpdate = true; }
+      });
       const board = this.activeBoards[index];
       const workIndex = board ? this.boards.indexOf(board) : -1;
-      listener(index + 1, this.activeBoards.length, workIndex >= 0 ? WORKS[workIndex].caption : '');
+      listener(index + 1, this.activeBoards.length, workIndex >= 0 ? WORKS[workIndex].caption : '', workIndex >= 0 ? WORKS[workIndex].type : '');
     });
-    listener(0, this.activeBoards.length, '');
+    listener(0, this.activeBoards.length, '', '');
   }
   setTourListener(listener: (active: boolean) => void): void { this.navigation.setTourListener(listener); }
   startTour(): void { this.navigation.startTour(); }
   stopTour(): void { this.navigation.stopTour(); }
   setFilter(filter: WorkFilter): void { this.filter = filter; this.rebuildLayout(); }
-  setLayout(name: LayoutName): void { this.layout = name; this.rebuildLayout(); }
+  setLayout(name: LayoutName | 'winding'): void { this.layout = name; this.rebuildLayout(); }
+
+  setVariation(value: number): void { this.variation = value; this.rebuildLayout(); }
 
   private rebuildLayout(): void {
     const restartTour = this.navigation.isTouring();
@@ -111,10 +174,11 @@ export class WhiteboxEngine {
       return board.visible;
     });
     const sizes = this.activeBoards.map(board => {
-      const { width, height } = (board.geometry as THREE.PlaneGeometry).parameters;
-      return { width, height };
+      const { width, height } = boardDimensions(board);
+      const index = this.boards.indexOf(board);
+      return { width, height, id: WORKS[index].image ?? WORKS[index].youtubeId ?? String(index) };
     });
-    const placements = LAYOUTS[this.layout].place(sizes, LAYOUT_SETTINGS.gap);
+    const placements = this.layout === 'winding' ? winding(sizes, LAYOUT_SETTINGS.gap, this.variation) : LAYOUTS[this.layout].place(sizes, LAYOUT_SETTINGS.gap);
     placements.forEach((placement, i) => {
       this.activeBoards[i].position.set(placement.x, placement.y, placement.z);
       this.activeBoards[i].rotation.set(0, placement.yaw, 0);
@@ -127,27 +191,37 @@ export class WhiteboxEngine {
   resetView(): void {
     this.navigation.stopTour();
     if (!this.activeBoards.length) return;
-    const bounds = new THREE.Box3();
-    this.activeBoards.forEach(board => bounds.expandByObject(board));
-    const center = bounds.getCenter(new THREE.Vector3());
-    const radius = Math.max(bounds.getBoundingSphere(new THREE.Sphere()).radius, 1);
-    const halfVertical = THREE.MathUtils.degToRad(this.camera.fov / 2);
-    const halfHorizontal = Math.atan(Math.tan(halfVertical) * this.camera.aspect);
-    const distance = radius / Math.sin(Math.min(halfVertical, halfHorizontal)) * 1.15;
-    const position = center.clone().add(new THREE.Vector3(0, 0.55, 1).normalize().multiplyScalar(distance));
-    this.camera.far = Math.max(100, distance + radius * 2);
-    this.camera.updateProjectionMatrix();
-    this.navigation.reset(position, center);
+    const first = this.activeBoards[0];
+    const normal = new THREE.Vector3(0, 0, 1).transformDirection(first.matrixWorld);
+    const position = first.position.clone().addScaledVector(normal, this.camera.aspect < 0.8 ? 8 : 6);
+    if (this.camera.aspect >= 0.8) {
+      const tangent = new THREE.Vector3(normal.z, 0, -normal.x);
+      position.addScaledVector(tangent, -4);
+    }
+    position.y = 1.65;
+    const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
+    const target = this.camera.aspect < 0.8 ? first.position.clone().lerp(next.position, 0.25) : next.position.clone();
+    this.navigation.reset(position, target);
   }
 
-  command(command: Command): void { this.navigation.command(command); }
+  command(command: Command): void { if (!this.paused) this.navigation.command(command); }
 
   private pick(x: number, y: number): void {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1), this.camera);
     const hit = raycaster.intersectObjects(this.activeBoards)[0];
-    if (hit) this.command({ type: 'focus', index: this.activeBoards.indexOf(hit.object as THREE.Mesh) });
+    if (hit) {
+      const index = this.activeBoards.indexOf(hit.object as THREE.Mesh);
+      if (index === this.selected && this.navigation.isFocusSettled()) { this.zoomListener?.(); return; }
+      this.command({ type: 'focus', index });
+      return;
+    }
+    const floorHit = new THREE.Vector3();
+    if (raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), floorHit)) {
+      floorHit.y = 1.65;
+      this.command({ type: 'walk', position: floorHit });
+    }
   }
 
   private resize(): void {
@@ -157,15 +231,15 @@ export class WhiteboxEngine {
     this.renderer.setSize(clientWidth, clientHeight, false);
     this.camera.aspect = clientWidth / clientHeight;
     // 縦長画面でも初期配置全体が視野に収まるよう横方向の視野を確保する。
-    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(25)) * Math.max(1, 1.5 / this.camera.aspect)));
+    this.camera.fov = this.camera.aspect < 0.8 ? 70 : this.camera.aspect < 1.2 ? 62 : 54;
     this.camera.updateProjectionMatrix();
   }
 
   private render(time: number): void {
     const delta = this.previousTime ? (time - this.previousTime) / 1000 : 0;
     this.previousTime = time;
-    this.navigation.update(delta);
-    this.environment.update(delta, this.boards);
+    if (!this.paused) this.navigation.update(delta);
+    this.environment.update(this.boards, this.camera, this.paused ? 0 : delta);
     this.renderer.render(this.scene, this.camera);
     this.drawMap();
     this.elapsed += delta;
@@ -190,10 +264,20 @@ export class WhiteboxEngine {
     const x = (v: number) => canvas.width / 2 + (v - (minX + maxX) / 2) * scale;
     const y = (v: number) => canvas.height / 2 + (v - (minZ + maxZ) / 2) * scale;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = ctx.fillStyle = this.mapDark ? '#f4f4f4' : '#222222';
+    ctx.strokeStyle = ctx.fillStyle = '#222222';
     ctx.lineWidth = 1;
-    ctx.strokeRect(0.5, 0.5, canvas.width - 1, canvas.height - 1);
-    points.forEach(p => { ctx.beginPath(); ctx.arc(x(p.x), y(p.z), 2, 0, Math.PI * 2); ctx.fill(); });
+    if (points.length > 1) {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.beginPath();
+      points.forEach((p, i) => { if (i === 0) ctx.moveTo(x(p.x), y(p.z)); else ctx.lineTo(x(p.x), y(p.z)); });
+      ctx.stroke();
+      ctx.restore();
+    }
+    points.forEach((p, i) => {
+      ctx.beginPath(); ctx.arc(x(p.x), y(p.z), i === this.selected ? 4 : 2, 0, Math.PI * 2);
+      if (i === this.selected) ctx.stroke(); else ctx.fill();
+    });
     ctx.beginPath(); ctx.arc(x(this.camera.position.x), y(this.camera.position.z), 4, 0, Math.PI * 2); ctx.stroke();
   }
 
@@ -204,6 +288,10 @@ export class WhiteboxEngine {
     this.environment.dispose();
     this.geometries.forEach(geometry => geometry.dispose());
     this.materials.forEach(material => material.dispose());
+    this.matteBoardMaterial.dispose();
+    this.glassEdgeMaterial.dispose();
+    this.mistEnvironment.dispose();
+    this.mistPmrem?.dispose();
     this.textures.forEach(texture => texture.dispose());
     this.renderer.dispose();
     this.renderer.forceContextLoss();
