@@ -83,10 +83,23 @@ export class WhiteboxEngine {
       });
       texture.colorSpace = THREE.SRGBColorSpace;
       const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+      // 作品の色を大きく変えず、上からの柔らかい光を薄く加える。
+      material.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
+          .replace('#include <uv_vertex>', '#include <uv_vertex>\nartworkHeight = uv.y;');
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.92, 1.0, clamp(artworkHeight, 0.0, 1.0));');
+      };
       const board = new THREE.Mesh(geometry, material);
       board.userData['artworkSize'] = { width: height * ratio, height };
       const backingGeometry = new THREE.BoxGeometry(height * ratio, height, 0.03);
       const backingMaterial = new THREE.MeshLambertMaterial({ color: '#c6d0d4' });
+      backingMaterial.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float panelHeight;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\npanelHeight = clamp(position.y / 2.0 + 0.5, 0.0, 1.0);');
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float panelHeight;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.90, 1.0, panelHeight);');
+      };
       const backing = new THREE.Mesh(backingGeometry, backingMaterial);
       backing.position.z = -0.017;
       board.add(backing);

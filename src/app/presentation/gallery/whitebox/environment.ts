@@ -5,7 +5,7 @@ export type Quality = 'high' | 'standard' | 'low';
 
 // Step 4 検証用の暫定値。初期モードは既存の白箱を維持し、最終決定ではない。
 const MODES = {
-  light: { background: '#e7eff2', floor: '#e7eff2', particle: '#aab3be', fog: 0.025, ambient: 1.2, directional: 0.6, light: '#ffffff', reflection: 0.24, particles: 0.28 },
+  light: { background: '#e7eff2', floor: '#e7eff2', particle: '#aab3be', fog: 0.055, ambient: 1.2, directional: 0.6, light: '#ffffff', reflection: 0.24, particles: 0.28 },
 } as const;
 const COUNTS: Record<Quality, number> = { high: 900, standard: 450, low: 120 };
 
@@ -18,6 +18,18 @@ export function selectQuality(dpr: number, cores: number, memory?: number): Qual
 export class Environment {
   private readonly background = new THREE.Color(MODES.light.background);
   private readonly fog = new THREE.FogExp2(this.background, MODES.light.fog);
+  private readonly skyMaterial = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { zenith: { value: new THREE.Color('#f9fcfd') }, horizon: { value: new THREE.Color('#e7eff2') }, nadir: { value: new THREE.Color('#d0dfe5') } },
+    vertexShader: 'varying vec3 skyDirection; void main(){ vec4 world = modelMatrix * vec4(position, 1.0); skyDirection = world.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * world; }',
+    fragmentShader: `uniform vec3 zenith; uniform vec3 horizon; uniform vec3 nadir; varying vec3 skyDirection;
+      void main(){ float y = normalize(skyDirection).y; vec3 lower = mix(nadir, horizon, smoothstep(-0.7, 0.0, y));
+        gl_FragColor = vec4(mix(lower, zenith, smoothstep(0.0, 0.75, y)), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  private readonly sky = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), this.skyMaterial);
   private readonly floorMaterial = new THREE.MeshBasicMaterial({ color: MODES.light.floor });
   private readonly floor = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), this.floorMaterial);
   private readonly reflector = new Reflector(new THREE.PlaneGeometry(1200, 1200), { textureWidth: 1024, textureHeight: 1024, color: MODES.light.floor });
@@ -49,6 +61,9 @@ export class Environment {
   constructor(private readonly scene: THREE.Scene, boards: THREE.Mesh[]) {
     scene.background = this.background;
     scene.fog = this.fog;
+    this.sky.renderOrder = -1000;
+    this.sky.frustumCulled = false;
+    scene.add(this.sky);
     this.floor.rotation.x = this.reflector.rotation.x = -Math.PI / 2;
     this.reflector.position.y = 0.001;
     // Reflector の既定の overlay 合成は明るい床で反射が消えるため、床色と反射画像を混ぜる。
@@ -144,6 +159,7 @@ export class Environment {
     this.nearParticles.geometry.setDrawRange(0, quality === 'high' ? 150 : quality === 'standard' ? 80 : 25);
   }
   update(boards: THREE.Mesh[], camera: THREE.Camera, delta: number): void {
+    this.sky.position.copy(camera.position);
     if (!this.rippleInitialized) { this.lastRipplePosition.copy(camera.position); this.rippleInitialized = true; }
     if (Math.hypot(camera.position.x - this.lastRipplePosition.x, camera.position.z - this.lastRipplePosition.z) > 0.8) {
       this.lastRipplePosition.copy(camera.position);
@@ -170,6 +186,9 @@ export class Environment {
     });
   }
   dispose(): void {
+    this.scene.remove(this.sky);
+    this.sky.geometry.dispose();
+    this.skyMaterial.dispose();
     this.floor.geometry.dispose();
     this.floorMaterial.dispose();
     this.reflector.geometry.dispose();
