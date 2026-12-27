@@ -24,19 +24,22 @@ const spiral: Layout = (sizes, gap) => {
 export const LAYOUTS = { rows: { label: 'A: 列配置', place: rows }, arc: { label: 'B: 円弧配置', place: arc }, circles: { label: 'C: 同心円配置', place: circles }, spiral: { label: 'D: 螺旋配置', place: spiral } } satisfies Record<string, { label: string; place: Layout }>;
 export type LayoutName = keyof typeof LAYOUTS;
 
-// 入口の二点と、奥へ広がる散らばり。点数ごとの手指定はせず、増えても同じ規則で置く。
+// 入口の二点と、V 字前（fb943dc）の散らばりを基準にした平面上の場。点数ごとの手指定はしない。
 const FIELD_RULE = {
-  frontX: 2.6,
+  frontX: 5.4,
   frontZ: -4.2,
-  secondInset: 1.8,
-  secondDepth: 8.8,
-  depth: 3.7,
-  depthWidth: 0.22,
-  spread: 11.5,
-  spreadGrow: 2.4,
-  golden: 0.618033988749895,
-  jitterX: 2.4,
-  jitterZ: 2.2,
+  secondX: 2.6,
+  secondZ: -13.3,
+  fieldStart: 18,
+  fieldDepth: 8,
+  depthGrow: 2.55,
+  halfWidth: 12,
+  widthGrow: 5.7,
+  r2x: 0.7548776662466927,
+  r2z: 0.5698402909980532,
+  hashMix: 0.42,
+  jitterX: 1.1,
+  jitterZ: 1.0,
   jitterY: 0.05,
   yaw: Math.PI / 72,
 } as const;
@@ -74,20 +77,26 @@ function settle(placements: Placement[], sizes: BoardSize[], gap: number): Place
   return next;
 }
 
-// 点数・縦横比・順番から位置を決め、ゆらぎは作品 ID から決める。左右交互の V 字にはしない。
+const fract = (value: number): number => value - Math.floor(value);
+
+// 点数・縦横比・順番から位置を決め、ゆらぎは作品 ID から決める。奥行きは順番に積まず、平面に散らす。
 export function winding(sizes: (BoardSize & { id: string })[], gap: number, variation = 1): Placement[] {
   if (!sizes.length) return [];
+  const rear = Math.max(0, sizes.length - 2);
+  const halfWidth = FIELD_RULE.halfWidth + Math.sqrt(rear) * FIELD_RULE.widthGrow;
+  const fieldDepth = FIELD_RULE.fieldDepth + rear * FIELD_RULE.depthGrow;
   const placements = sizes.map((size, i) => {
     let x: number = FIELD_RULE.frontX;
     let z: number = FIELD_RULE.frontZ;
     if (i === 1) {
-      x = FIELD_RULE.frontX - FIELD_RULE.secondInset;
-      z = FIELD_RULE.frontZ - FIELD_RULE.secondDepth - size.width * 0.12;
+      x = FIELD_RULE.secondX;
+      z = FIELD_RULE.secondZ;
     } else if (i > 1) {
-      const lane = ((i * FIELD_RULE.golden + unit(size.id, 23)) % 1) * 2 - 1;
-      const span = FIELD_RULE.spread + Math.sqrt(i) * FIELD_RULE.spreadGrow + size.width * 0.22;
-      x = lane * span;
-      z = FIELD_RULE.frontZ - FIELD_RULE.secondDepth - (i - 1) * FIELD_RULE.depth - size.width * FIELD_RULE.depthWidth;
+      const t = i - 1;
+      const u = fract(t * FIELD_RULE.r2x + unit(size.id, 23) * FIELD_RULE.hashMix);
+      const v = fract(t * FIELD_RULE.r2z + unit(size.id, 17) * FIELD_RULE.hashMix);
+      x = (u * 2 - 1) * halfWidth;
+      z = -FIELD_RULE.fieldStart - v * fieldDepth;
     }
     return {
       x: x + noise(size.id, 29, variation) * FIELD_RULE.jitterX,

@@ -196,7 +196,7 @@ export class WhiteboxEngine {
     const position = first.position.clone().addScaledVector(normal, this.camera.aspect < 0.8 ? 8 : 6);
     if (this.camera.aspect >= 0.8) {
       const tangent = new THREE.Vector3(normal.z, 0, -normal.x);
-      position.addScaledVector(tangent, -1.6);
+      position.addScaledVector(tangent, -4);
     }
     position.y = 1.65;
     const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
@@ -266,6 +266,14 @@ export class WhiteboxEngine {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.strokeStyle = ctx.fillStyle = '#222222';
     ctx.lineWidth = 1;
+    if (points.length > 1) {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.beginPath();
+      points.forEach((p, i) => { if (i === 0) ctx.moveTo(x(p.x), y(p.z)); else ctx.lineTo(x(p.x), y(p.z)); });
+      ctx.stroke();
+      ctx.restore();
+    }
     points.forEach((p, i) => {
       ctx.beginPath(); ctx.arc(x(p.x), y(p.z), i === this.selected ? 4 : 2, 0, Math.PI * 2);
       if (i === this.selected) ctx.stroke(); else ctx.fill();
