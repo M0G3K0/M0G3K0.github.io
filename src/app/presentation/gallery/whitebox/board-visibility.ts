@@ -17,7 +17,7 @@ export function moveFadeOpacity(distance: number, focusedHero: boolean): number 
 }
 
 export function hitsThrough(opacity: number): boolean {
-  return opacity < 0.08;
+  return opacity < 0.95;
 }
 
 export function faceNormal(board: THREE.Mesh, side: 1 | -1): THREE.Vector3 {

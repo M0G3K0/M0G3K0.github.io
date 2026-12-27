@@ -11,6 +11,7 @@ describe('board visibility', () => {
     expect(moveFadeOpacity(0.7, false)).toBe(0);
     expect(moveFadeOpacity(0.7, true)).toBe(1);
     expect(hitsThrough(0)).toBe(true);
+    expect(hitsThrough(0.15)).toBe(true);
     expect(hitsThrough(1)).toBe(false);
   });
   it('detects a clear viewing face and a board on the focus sightline', () => {

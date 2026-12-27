@@ -208,7 +208,7 @@ export class WhiteboxEngine {
     // 入口位置は板の向きに引きずられない。向きのばらつきは入口から見える。
     const position = first.position.clone();
     position.z += this.camera.aspect < 0.8 ? 8 : 6;
-    if (this.camera.aspect >= 0.8) position.x -= 4;
+    if (this.camera.aspect >= 0.8) position.x -= 2.2;
     position.y = 1.65;
     const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
     const target = this.camera.aspect < 0.8 ? first.position.clone().lerp(next.position, 0.25) : next.position.clone();
@@ -293,7 +293,7 @@ export class WhiteboxEngine {
       });
       const backing = board.children.find(child => !child.userData['artworkFace']);
       if (backing) backing.visible = opacity > 0.98;
-      board.userData['passThrough'] = opacity < 0.08;
+      board.userData['passThrough'] = opacity < 0.95;
     });
   }
 
