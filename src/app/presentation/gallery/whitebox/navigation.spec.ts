@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { Navigation } from './navigation';
+import { Navigation, NAVIGATION } from './navigation';
 import { focusPosition, focusWithNeighbors } from './focus-position';
 
 describe('Navigation', () => {
@@ -200,6 +200,24 @@ describe('Navigation', () => {
     navigation.command({ type: 'focus', index: 0 });
     navigation.setBoards([board]);
     expect(changes).toEqual([0, -1, 0, -1]);
+  });
+
+  it('raises look sensitivity by about 1.2 from the previous value', () => {
+    expect(NAVIGATION.lookSensitivity).toBeCloseTo(0.0022 * 1.2, 6);
+  });
+
+  it('eases yaw back into the artwork range after looking past it', () => {
+    const { camera, navigation } = setup();
+    camera.position.set(0, 1.65, 8);
+    camera.lookAt(0, 1.25, 0);
+    navigation.reset(camera.position.clone(), new THREE.Vector3(0, 1.25, 0));
+    for (let i = 0; i < 80; i++) navigation.command({ type: 'look', x: 40, y: 0 });
+    navigation.update(0.016);
+    const overshot = camera.rotation.y;
+    expect(Math.abs(overshot)).toBeGreaterThan(0.4);
+    navigation.command({ type: 'lookEnd' });
+    for (let i = 0; i < 50; i++) navigation.update(0.05);
+    expect(Math.abs(camera.rotation.y)).toBeLessThan(Math.abs(overshot) - 0.15);
   });
 
 });
