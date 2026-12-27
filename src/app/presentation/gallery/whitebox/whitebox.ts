@@ -27,17 +27,14 @@ import { EdgeFinish } from './board-finish';
                 <a href="https://x.com/KMG__mgk" target="_blank" rel="noopener noreferrer">X(Twitter)</a><a href="https://www.youtube.com/@mgk9472" target="_blank" rel="noopener noreferrer">YouTube</a><br><a routerLink="/">現行ギャラリーへ</a></div>
             </section>
           }
-          @if (position() && detailsOpen()) {
+          @if (position()) {
             <div class="work-info" aria-live="polite"><strong>{{ title() }}</strong><span>{{ kind() }}</span></div>
           }
           <nav class="controls" aria-label="ギャラリー操作">
             <div class="row primary">
               <button type="button" (click)="command('previous')" aria-label="前の作品">‹ <span>PREV</span></button>
               <button type="button" (click)="command('next')" aria-label="次の作品"><span>NEXT</span> ›</button>
-              @if (position()) {
-                <button type="button" (click)="detailsOpen.set(!detailsOpen())" [attr.aria-expanded]="detailsOpen()">詳細</button>
-                <button type="button" (click)="openZoom()">画像を拡大</button>
-              } @else {
+              @if (!position()) {
                 <button type="button" (click)="touring() ? stopTour() : startTour()">{{ touring() ? '■ STOP' : '▶ TOUR' }}</button>
               }
             </div>
@@ -46,9 +43,11 @@ import { EdgeFinish } from './board-finish';
               <div class="options" aria-label="メニュー">
                 <div class="row mobile-actions"><button type="button" (click)="command('previous')">前へ</button><button type="button" (click)="command('next')">次へ</button><button type="button" (click)="touring() ? stopTour() : startTour()">{{ touring() ? '停止' : 'ツアー' }}</button></div>
                 <div class="row"><span>FILTER</span>@for (option of filters; track option) { <button type="button" (click)="setFilter(option)" [attr.aria-pressed]="filter() === option">{{ option }}</button> }</div>
-                <div class="row"><span>LAYOUT</span>@for (option of layouts; track option.key) { <button type="button" (click)="setLayout(option.key)" [attr.aria-pressed]="layout() === option.key" [attr.aria-label]="option.label">{{ option.label.slice(0, 1) }}</button> }</div>
-                <div class="row"><span>QUALITY</span>@for (option of qualities; track option) { <button type="button" (click)="setQuality(option)" [attr.aria-pressed]="quality() === option">{{ option }}</button> }</div>
-                <div class="row"><span>EDGE</span>@for (option of edgeFinishes; track option) { <button type="button" (click)="setEdgeFinish(option)" [attr.aria-pressed]="edgeFinish() === option">{{ option }}</button> }</div>
+                @if (debug) {
+                  <div class="row"><span>LAYOUT</span>@for (option of layouts; track option.key) { <button type="button" (click)="setLayout(option.key)" [attr.aria-pressed]="layout() === option.key" [attr.aria-label]="option.label">{{ option.label.slice(0, 1) }}</button> }</div>
+                  <div class="row"><span>QUALITY</span>@for (option of qualities; track option) { <button type="button" (click)="setQuality(option)" [attr.aria-pressed]="quality() === option">{{ option }}</button> }</div>
+                  <div class="row"><span>EDGE</span>@for (option of edgeFinishes; track option) { <button type="button" (click)="setEdgeFinish(option)" [attr.aria-pressed]="edgeFinish() === option">{{ option }}</button> }</div>
+                }
                 <div class="row"><button type="button" class="desktop-tour" (click)="touring() ? stopTour() : startTour()">{{ touring() ? 'ツアー停止' : 'ツアー開始' }}</button><button type="button" (click)="resetView()">入口</button><button type="button" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()">MGK {{ profileOpen() ? '−' : '+' }}</button></div>
               </div>
             }
@@ -59,7 +58,7 @@ import { EdgeFinish } from './board-finish';
           <div class="zoom" role="dialog" aria-modal="true" aria-label="画像の拡大">
             <button type="button" (click)="closeZoom()">閉じる</button>
             <div class="zoom-view" (wheel)="zoomWheel($event)" (pointerdown)="zoomPointerDown($event)" (pointermove)="zoomPointerMove($event)" (pointerup)="zoomPointerUp($event)" (pointercancel)="zoomPointerUp($event)" (dblclick)="zoomScale.set(zoomScale() > 1 ? 1 : 2)">
-              <img [src]="zoomUrl()" alt="選択中の作品" [style.transform]="'translate(' + zoomX() + 'px,' + zoomY() + 'px) scale(' + zoomScale() + ')' ">
+              <img [src]="zoomUrl()" alt="選択中の作品" draggable="false" [style.transform]="'translate(' + zoomX() + 'px,' + zoomY() + 'px) scale(' + zoomScale() + ')' ">
             </div>
             <div class="zoom-controls"><button type="button" (click)="zoomScale.set(Math.max(1, zoomScale() - 0.5))">縮小</button><button type="button" (click)="zoomScale.set(Math.min(4, zoomScale() + 0.5))">拡大</button></div>
           </div>
@@ -101,7 +100,7 @@ import { EdgeFinish } from './board-finish';
     .zoom { position:absolute; inset:0; z-index:5; background:rgba(10,16,20,.95); display:grid; grid-template-rows:auto 1fr auto; color:white; }
     .zoom button { justify-self:end; margin:12px; padding:10px; }
     .zoom-view { overflow:auto; display:grid; place-items:center; touch-action:none; }
-    .zoom-view img { max-width:90%; max-height:70vh; transform-origin:center; }
+    .zoom-view img { max-width:90%; max-height:70vh; transform-origin:center; -webkit-user-drag:none; user-select:none; }
     .zoom-controls { display:flex; justify-content:center; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
     .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
@@ -127,7 +126,6 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly touring = signal(false);
   readonly profileOpen = signal(false);
   readonly showOptions = signal(false);
-  readonly detailsOpen = signal(true);
   readonly idle = signal(false);
   readonly position = signal(0);
   readonly total = signal(13);
@@ -137,7 +135,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly filters: WorkFilter[] = ['all', 'illust', 'movie'];
   readonly qualities: Quality[] = ['high', 'standard', 'low'];
   readonly edgeFinishes: EdgeFinish[] = ['glass', 'matte'];
-  readonly edgeFinish = signal<EdgeFinish>(new URLSearchParams(window.location.search).get('edges') === 'matte' ? 'matte' : 'glass');
+  readonly edgeFinish = signal<EdgeFinish>(this.debug && new URLSearchParams(window.location.search).get('edges') === 'matte' ? 'matte' : 'glass');
   readonly layouts = [{ key: 'winding' as const, label: 'S: 奥行き' }, ...(Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }))];
   private timer?: ReturnType<typeof setTimeout>;
   private readonly activity = new AbortController();
@@ -151,6 +149,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.engine.setMap(this.map!.nativeElement);
     this.engine.setTourListener(active => this.touring.set(active));
     this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); });
+    this.engine.setZoomListener(() => this.openZoom());
     queueMicrotask(() => this.quality.set(this.engine!.initialQuality));
     window.addEventListener('keydown', event => { this.wake(); if (event.key === 'Escape' && this.zoomUrl()) this.closeZoom(); }, { signal: this.activity.signal });
     this.wake();

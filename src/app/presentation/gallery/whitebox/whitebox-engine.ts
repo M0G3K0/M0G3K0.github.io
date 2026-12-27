@@ -41,6 +41,7 @@ export class WhiteboxEngine {
   private mapCanvas?: HTMLCanvasElement;
   private paused = false;
   private selected = -1;
+  private zoomListener?: () => void;
   private previousTime = 0;
   private elapsed = 0;
   private frames = 0;
@@ -53,7 +54,8 @@ export class WhiteboxEngine {
     this.mistPmrem = pmrem.fromCubemap(this.mistEnvironment);
     this.glassEdgeMaterial.envMap = this.mistPmrem.texture;
     pmrem.dispose();
-    const requested = new URLSearchParams(window.location.search).get('edges');
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get('debug') === '1' ? params.get('edges') : null;
     if (requested === 'matte' || requested === 'glass') this.edgeFinish = requested;
     this.camera.position.set(0, 1.65, 5);
     this.camera.lookAt(0, 1, -5);
@@ -141,6 +143,7 @@ export class WhiteboxEngine {
     if (paused) { this.navigation.stopTour(); this.input.clear(); }
   }
   setMap(canvas: HTMLCanvasElement): void { this.mapCanvas = canvas; }
+  setZoomListener(listener: () => void): void { this.zoomListener = listener; }
   setSelectionListener(listener: (position: number, total: number, title: string, kind: string) => void): void {
     this.navigation.setSelectionListener(index => {
       this.selected = index;
@@ -208,7 +211,12 @@ export class WhiteboxEngine {
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1), this.camera);
     const hit = raycaster.intersectObjects(this.activeBoards)[0];
-    if (hit) { this.command({ type: 'focus', index: this.activeBoards.indexOf(hit.object as THREE.Mesh) }); return; }
+    if (hit) {
+      const index = this.activeBoards.indexOf(hit.object as THREE.Mesh);
+      if (index === this.selected && this.navigation.isFocusSettled()) { this.zoomListener?.(); return; }
+      this.command({ type: 'focus', index });
+      return;
+    }
     const floorHit = new THREE.Vector3();
     if (raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), floorHit)) {
       floorHit.y = 1.65;
