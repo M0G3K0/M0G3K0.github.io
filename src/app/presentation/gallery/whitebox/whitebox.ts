@@ -69,7 +69,7 @@ import { EdgeFinish } from './board-finish';
     .whitebox { position:fixed; inset:0; overflow:hidden; background:#eee; --ink:#1d3039; --surface:rgba(245,249,250,.94); }
     .whitebox > canvas { display:block; width:100%; height:100%; touch-action:none; }
     .hud { position:absolute; inset:0; z-index:1; color:var(--ink); pointer-events:none; font-size:11px; line-height:1.4; letter-spacing:.035em; transition:opacity .8s ease; }
-    .hud.idle:not(:focus-within):not(.open) { opacity:.45; }
+    .hud.idle:not(:focus-within):not(.open) { opacity:.2; }
     .hud button,.hud a,.profile { pointer-events:auto; }
     .hud button { color:inherit; font:inherit; letter-spacing:inherit; background:transparent; border:0; min-height:40px; min-width:40px; padding:5px 8px; cursor:pointer; }
     .hud button:hover,.hud button[aria-pressed=true] { text-decoration:underline; text-underline-offset:4px; }
@@ -77,7 +77,6 @@ import { EdgeFinish } from './board-finish';
     .hud button.pill { color:#2a3338; background:rgba(255,255,255,.42); border:1px solid rgba(42,51,56,.38); border-radius:999px; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); padding:6px 12px; }
     .hud button.pill:hover { text-decoration:none; background:rgba(255,255,255,.58); }
     .hud-header { position:absolute; top:20px; left:24px; display:grid; justify-items:start; }
-    .hud.focused .hud-header { gap:12px; }
     .wordmark { font-size:13px; font-weight:600; letter-spacing:.06em; }
     .back { margin-left:0; }
     .map-wrap { position:absolute; top:20px; right:24px; } .map-wrap canvas { display:block; width:80px; height:80px; }
@@ -87,7 +86,7 @@ import { EdgeFinish } from './board-finish';
     .work-info { position:absolute; left:24px; bottom:104px; display:grid; gap:2px; max-width:30%; } .work-info strong { font-size:14px; } .work-info span { font-size:10px; text-transform:uppercase; }
     .controls { position:absolute; left:16px; bottom:16px; display:flex; gap:3px; align-items:end; }
     .row { display:flex; align-items:center; flex-wrap:wrap; gap:1px; } .row > span { padding:5px 8px; font-size:10px; }
-    .index { position:absolute; right:24px; bottom:24px; text-align:right; font-size:13px; font-weight:200; } .index > span { font-size:42px; font-weight:100; letter-spacing:.02em; } .index small { display:block; font-size:9px; letter-spacing:.1em; font-weight:400; }
+    .index { position:absolute; right:24px; bottom:24px; text-align:right; font-size:13px; } .index > span { font-size:36px; font-weight:200; } .index small { display:block; font-size:9px; letter-spacing:.1em; }
     .zoom-access { position:absolute; width:1px; height:1px; padding:0; min-width:0; min-height:0; overflow:hidden; clip-path:inset(50%); }
     .zoom-access:focus-visible { position:static; width:auto; height:auto; clip-path:none; overflow:visible; min-width:40px; min-height:40px; padding:5px 8px; }
     .zoom { position:absolute; inset:0; z-index:5; background:rgba(10,16,20,.95); display:grid; grid-template-rows:auto 1fr auto; color:white; }
@@ -97,11 +96,7 @@ import { EdgeFinish } from './board-finish';
     .zoom-controls { display:flex; justify-content:center; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
     .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
-    @media (hover:hover) and (pointer:fine) and (min-width:601px) {
-      .hud button { min-height:28px; min-width:0; padding:2px 8px; }
-      .hud button.pill { min-height:26px; padding:3px 11px; border-color:rgba(42,51,56,.22); font-size:10px; letter-spacing:.06em; }
-    }
-    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .hud.focused .hud-header { gap:10px; } .wordmark { font-size:11px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { min-height:40px; padding:6px 12px; } .index { right:16px; bottom:16px; } .index > span { font-size:32px; font-weight:100; } .work-info { left:16px; bottom:124px; max-width:65%; } .profile { right:16px; top:80px; } }
+    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .pill { padding:6px 12px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:124px; max-width:65%; } .profile { right:16px; top:80px; } }
   `,
 })
 export class Whitebox implements AfterViewInit, OnDestroy {
