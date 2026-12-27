@@ -201,12 +201,10 @@ export class WhiteboxEngine {
     this.navigation.stopTour();
     if (!this.activeBoards.length) return;
     const first = this.activeBoards[0];
-    const normal = new THREE.Vector3(0, 0, 1).transformDirection(first.matrixWorld);
-    const position = first.position.clone().addScaledVector(normal, this.camera.aspect < 0.8 ? 8 : 6);
-    if (this.camera.aspect >= 0.8) {
-      const tangent = new THREE.Vector3(normal.z, 0, -normal.x);
-      position.addScaledVector(tangent, -4);
-    }
+    // 入口位置は板の向きに引きずられない。向きのばらつきは入口から見える。
+    const position = first.position.clone();
+    position.z += this.camera.aspect < 0.8 ? 8 : 6;
+    if (this.camera.aspect >= 0.8) position.x -= 4;
     position.y = 1.65;
     const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
     const target = this.camera.aspect < 0.8 ? first.position.clone().lerp(next.position, 0.25) : next.position.clone();
