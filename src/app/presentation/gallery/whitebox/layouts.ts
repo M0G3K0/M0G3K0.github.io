@@ -24,23 +24,28 @@ const spiral: Layout = (sizes, gap) => {
 export const LAYOUTS = { rows: { label: 'A: 列配置', place: rows }, arc: { label: 'B: 円弧配置', place: arc }, circles: { label: 'C: 同心円配置', place: circles }, spiral: { label: 'D: 螺旋配置', place: spiral } } satisfies Record<string, { label: string; place: Layout }>;
 export type LayoutName = keyof typeof LAYOUTS;
 
-// 入口の二点と、左右の奥行き列。数値は点数に依存しない共通の規則。
-const DEPTH_RULE = {
-  frontX: 5.0,
-  secondX: 2.2,
+// 入口の二点と、奥へ広がる散らばり。点数ごとの手指定はせず、増えても同じ規則で置く。
+const FIELD_RULE = {
+  frontX: 2.6,
   frontZ: -4.2,
-  bank: 6.4,
-  sideStep: 6.4,
-  depth: 3.4,
-  depthRamp: 0.28,
-  depthRampLimit: 8,
-  depthWidth: 0.15,
-  sideWidth: 0.12,
-  jitterX: 0.10,
-  jitterZ: 0.05,
-  jitterY: 0.04,
-  yaw: Math.PI / 90,
+  secondInset: 1.8,
+  secondDepth: 8.8,
+  depth: 3.7,
+  depthWidth: 0.22,
+  spread: 11.5,
+  spreadGrow: 2.4,
+  golden: 0.618033988749895,
+  jitterX: 2.4,
+  jitterZ: 2.2,
+  jitterY: 0.05,
+  yaw: Math.PI / 72,
 } as const;
+
+const unit = (id: string, salt: number): number => {
+  let hash = (2166136261 ^ salt) >>> 0;
+  for (const c of id) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619) >>> 0;
+  return hash / 4294967295;
+};
 
 const noise = (id: string, salt: number, variation: number): number => {
   let hash = (2166136261 ^ salt) >>> 0;
@@ -53,13 +58,15 @@ const separatedEnough = (a: Placement, b: Placement, widthA: number, widthB: num
 
 function settle(placements: Placement[], sizes: BoardSize[], gap: number): Placement[] {
   const next = placements.map(placement => ({ ...placement }));
-  for (let pass = 0; pass < 24; pass++) {
+  for (let pass = 0; pass < 36; pass++) {
     let moved = false;
     for (let i = 0; i < next.length; i++) for (let j = i + 1; j < next.length; j++) {
       if (separatedEnough(next[i], next[j], sizes[i].width, sizes[j].width, gap)) continue;
-      const outward = next[j].x === 0 ? (j % 2 === 0 ? 1 : -1) : Math.sign(next[j].x);
-      next[j].x += outward * 0.7;
-      next[j].z -= 1.1;
+      const dx = next[j].x - next[i].x || (j % 2 === 0 ? 1 : -1);
+      const dz = next[j].z - next[i].z || -1;
+      const length = Math.hypot(dx, dz) || 1;
+      next[j].x += (dx / length) * 0.85;
+      next[j].z += (dz / length) * 0.85 - 0.35;
       moved = true;
     }
     if (!moved) break;
@@ -67,30 +74,27 @@ function settle(placements: Placement[], sizes: BoardSize[], gap: number): Place
   return next;
 }
 
-// 点数・縦横比・順番から位置を決め、ゆらぎは作品 ID から決める。
+// 点数・縦横比・順番から位置を決め、ゆらぎは作品 ID から決める。左右交互の V 字にはしない。
 export function winding(sizes: (BoardSize & { id: string })[], gap: number, variation = 1): Placement[] {
   if (!sizes.length) return [];
-  let z = DEPTH_RULE.frontZ;
-  let rightRank = 0;
-  let leftRank = 0;
   const placements = sizes.map((size, i) => {
-    let x: number = DEPTH_RULE.frontX;
-    if (i === 1) x = DEPTH_RULE.secondX;
-    else if (i > 1 && i % 2 === 0) {
-      x = DEPTH_RULE.bank + rightRank * DEPTH_RULE.sideStep + size.width * DEPTH_RULE.sideWidth;
-      rightRank++;
+    let x: number = FIELD_RULE.frontX;
+    let z: number = FIELD_RULE.frontZ;
+    if (i === 1) {
+      x = FIELD_RULE.frontX - FIELD_RULE.secondInset;
+      z = FIELD_RULE.frontZ - FIELD_RULE.secondDepth - size.width * 0.12;
     } else if (i > 1) {
-      x = -(DEPTH_RULE.bank + leftRank * DEPTH_RULE.sideStep + size.width * DEPTH_RULE.sideWidth);
-      leftRank++;
+      const lane = ((i * FIELD_RULE.golden + unit(size.id, 23)) % 1) * 2 - 1;
+      const span = FIELD_RULE.spread + Math.sqrt(i) * FIELD_RULE.spreadGrow + size.width * 0.22;
+      x = lane * span;
+      z = FIELD_RULE.frontZ - FIELD_RULE.secondDepth - (i - 1) * FIELD_RULE.depth - size.width * FIELD_RULE.depthWidth;
     }
-    const placement = {
-      x: x + noise(size.id, 23, variation) * DEPTH_RULE.jitterX,
-      y: 1.35 + noise(size.id, 31, variation) * DEPTH_RULE.jitterY,
-      z: z + noise(size.id, 17, variation) * DEPTH_RULE.jitterZ,
-      yaw: noise(size.id, 41, variation) * DEPTH_RULE.yaw,
+    return {
+      x: x + noise(size.id, 29, variation) * FIELD_RULE.jitterX,
+      y: 1.35 + noise(size.id, 31, variation) * FIELD_RULE.jitterY,
+      z: z + noise(size.id, 17, variation) * FIELD_RULE.jitterZ,
+      yaw: noise(size.id, 41, variation) * FIELD_RULE.yaw,
     };
-    z -= DEPTH_RULE.depth + Math.min(i, DEPTH_RULE.depthRampLimit) * DEPTH_RULE.depthRamp + size.width * DEPTH_RULE.depthWidth;
-    return placement;
   });
   return settle(placements, sizes, Math.max(gap, 0.9));
 }

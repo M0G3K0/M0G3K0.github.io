@@ -196,7 +196,7 @@ export class WhiteboxEngine {
     const position = first.position.clone().addScaledVector(normal, this.camera.aspect < 0.8 ? 8 : 6);
     if (this.camera.aspect >= 0.8) {
       const tangent = new THREE.Vector3(normal.z, 0, -normal.x);
-      position.addScaledVector(tangent, -4);
+      position.addScaledVector(tangent, -1.6);
     }
     position.y = 1.65;
     const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];

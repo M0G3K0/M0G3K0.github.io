@@ -54,9 +54,11 @@ describe('depth layout', () => {
     expect(shifted).toHaveLength(original.length);
     expect(shifted).not.toEqual(original);
     shifted.forEach((placement, i) => {
-      expect(Math.abs(placement.x - original[i].x)).toBeLessThan(0.3);
-      expect(Math.abs(placement.z - original[i].z)).toBeLessThan(0.2);
+      expect(Math.abs(placement.z - original[i].z)).toBeLessThan(5);
     });
+    const signs = original.slice(2).map(p => Math.sign(p.x) || 1);
+    const alternating = signs.length > 2 && signs.every((sign, i) => i === 0 || sign !== signs[i - 1]);
+    expect(alternating, 'later works should not form a V of alternating sides').toBe(false);
   });
   it('keeps boards separated for each filter', () => {
     for (const filter of ['all', 'illust', 'movie'] as const) {
@@ -78,7 +80,7 @@ describe('depth layout', () => {
     const selected = sizes.filter((_, index) => filter === 'all' || WORKS[index].type === filter);
     const placements = winding(selected, 1.5);
     const first = placements[0], nx = Math.sin(first.yaw), nz = Math.cos(first.yaw);
-    for (const entrance of [{ x: first.x + 6 * nx - 4 * nz, z: first.z + 6 * nz + 4 * nx }, { x: first.x + 8 * nx, z: first.z + 8 * nz }]) {
+    for (const entrance of [{ x: first.x + 6 * nx - 1.6 * nz, z: first.z + 6 * nz + 1.6 * nx }, { x: first.x + 8 * nx, z: first.z + 8 * nz }]) {
       for (const p of placements) {
         const dx = entrance.x - p.x, dz = entrance.z - p.z;
         const cosine = (dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw)) / Math.hypot(dx, dz);
