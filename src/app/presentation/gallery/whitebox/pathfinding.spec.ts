@@ -30,7 +30,7 @@ describe('floor movement', () => {
   });
 });
 
-describe('curve layout', () => {
+describe('depth layout', () => {
   let illustration = 0;
   const widths = WORKS.map(work => 2 * (work.type === 'movie' ? 16 / 9 : ILLUST_RATIOS[illustration++]));
   const sizes = widths.map((width, i) => ({ id: WORKS[i].image ?? WORKS[i].youtubeId ?? String(i), width, height: 2 }));
@@ -71,7 +71,7 @@ describe('curve layout', () => {
       }
     }
   });
-  it.each(['all', 'illust', 'movie'] as const)('can focus every %s work in the curve without losing the tour', filter => {
+  it.each(['all', 'illust', 'movie'] as const)('can focus every %s work in the depth layout without losing the tour', filter => {
     const selected = sizes.filter((_, index) => filter === 'all' || WORKS[index].type === filter);
     const placements = winding(selected, 1.5);
     const boards = placements.map((placement) => {

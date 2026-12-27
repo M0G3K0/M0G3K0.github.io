@@ -138,7 +138,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly qualities: Quality[] = ['high', 'standard', 'low'];
   readonly edgeFinishes: EdgeFinish[] = ['glass', 'matte'];
   readonly edgeFinish = signal<EdgeFinish>(new URLSearchParams(window.location.search).get('edges') === 'matte' ? 'matte' : 'glass');
-  readonly layouts = [{ key: 'winding' as const, label: 'S: 曲線' }, ...(Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }))];
+  readonly layouts = [{ key: 'winding' as const, label: 'S: 奥行き' }, ...(Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }))];
   private timer?: ReturnType<typeof setTimeout>;
   private readonly activity = new AbortController();
   private engine?: WhiteboxEngine;
