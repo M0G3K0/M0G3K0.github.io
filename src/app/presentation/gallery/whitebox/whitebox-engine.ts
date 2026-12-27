@@ -5,6 +5,7 @@ import { Environment, Quality, selectQuality } from './environment';
 import { WORKS } from '../../../domain/works/works';
 import { ILLUST_RATIOS } from './board-sizes';
 import { boardDimensions } from './board-dimensions';
+import { BOARD_THICKNESS, EdgeFinish, backingMaterials, createGlassEdgeMaterial, createMatteBoardMaterial, createMistEnvironmentMap } from './board-finish';
 
 // 配置は画像の実寸比を使い、縦横を引き伸ばさない。
 let illustIndex = 0;
@@ -28,6 +29,11 @@ export class WhiteboxEngine {
   private layout: LayoutName | 'winding' = 'winding';
   private variation = 1;
   private filter: WorkFilter = 'all';
+  private edgeFinish: EdgeFinish = 'glass';
+  private readonly matteBoardMaterial = createMatteBoardMaterial();
+  private readonly glassEdgeMaterial = createGlassEdgeMaterial();
+  private readonly mistEnvironment = createMistEnvironmentMap();
+  private mistPmrem?: THREE.WebGLRenderTarget;
   private readonly observer: ResizeObserver;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -43,6 +49,12 @@ export class WhiteboxEngine {
     this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.scene.background = new THREE.Color('#eeeeee');
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.mistPmrem = pmrem.fromCubemap(this.mistEnvironment);
+    this.glassEdgeMaterial.envMap = this.mistPmrem.texture;
+    pmrem.dispose();
+    const requested = new URLSearchParams(window.location.search).get('edges');
+    if (requested === 'matte' || requested === 'glass') this.edgeFinish = requested;
     this.camera.position.set(0, 1.65, 5);
     this.camera.lookAt(0, 1, -5);
     this.makeScene();
@@ -92,19 +104,11 @@ export class WhiteboxEngine {
       };
       const board = new THREE.Mesh(geometry, material);
       board.userData['artworkSize'] = { width: height * ratio, height };
-      const backingGeometry = new THREE.BoxGeometry(height * ratio, height, 0.03);
-      const backingMaterial = new THREE.MeshLambertMaterial({ color: '#c6d0d4' });
-      backingMaterial.onBeforeCompile = shader => {
-        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float panelHeight;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\npanelHeight = clamp(position.y / 2.0 + 0.5, 0.0, 1.0);');
-        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float panelHeight;')
-          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.90, 1.0, panelHeight);');
-      };
-      const backing = new THREE.Mesh(backingGeometry, backingMaterial);
+      const backingGeometry = new THREE.BoxGeometry(height * ratio, height, BOARD_THICKNESS);
+      const backing = new THREE.Mesh(backingGeometry, backingMaterials(this.edgeFinish, this.matteBoardMaterial, this.glassEdgeMaterial));
       backing.position.z = -0.017;
       board.add(backing);
       this.geometries.push(backingGeometry);
-      this.materials.push(backingMaterial);
       this.scene.add(board);
       this.boards.push(board);
       this.geometries.push(geometry);
@@ -114,6 +118,15 @@ export class WhiteboxEngine {
   }
 
   setQuality(quality: Quality): void { this.environment.setQuality(quality); }
+  setEdgeFinish(finish: EdgeFinish): void {
+    this.edgeFinish = finish;
+    const materials = backingMaterials(finish, this.matteBoardMaterial, this.glassEdgeMaterial);
+    this.boards.forEach(board => {
+      const backing = board.children[0] as THREE.Mesh | undefined;
+      if (backing) backing.material = materials;
+    });
+  }
+  getEdgeFinish(): EdgeFinish { return this.edgeFinish; }
 
   getFocusedImage(position: number): string | null {
     const board = this.activeBoards[position - 1];
@@ -259,6 +272,10 @@ export class WhiteboxEngine {
     this.environment.dispose();
     this.geometries.forEach(geometry => geometry.dispose());
     this.materials.forEach(material => material.dispose());
+    this.matteBoardMaterial.dispose();
+    this.glassEdgeMaterial.dispose();
+    this.mistEnvironment.dispose();
+    this.mistPmrem?.dispose();
     this.textures.forEach(texture => texture.dispose());
     this.renderer.dispose();
     this.renderer.forceContextLoss();

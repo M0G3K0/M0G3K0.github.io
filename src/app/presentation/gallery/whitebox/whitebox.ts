@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router';
 import { LAYOUTS, LayoutName } from './layouts';
 import { Quality } from './environment';
 import { WhiteboxEngine, WorkFilter } from './whitebox-engine';
+import { EdgeFinish } from './board-finish';
 
 @Component({
   selector: 'app-whitebox',
@@ -47,6 +48,7 @@ import { WhiteboxEngine, WorkFilter } from './whitebox-engine';
                 <div class="row"><span>FILTER</span>@for (option of filters; track option) { <button type="button" (click)="setFilter(option)" [attr.aria-pressed]="filter() === option">{{ option }}</button> }</div>
                 <div class="row"><span>LAYOUT</span>@for (option of layouts; track option.key) { <button type="button" (click)="setLayout(option.key)" [attr.aria-pressed]="layout() === option.key" [attr.aria-label]="option.label">{{ option.label.slice(0, 1) }}</button> }</div>
                 <div class="row"><span>QUALITY</span>@for (option of qualities; track option) { <button type="button" (click)="setQuality(option)" [attr.aria-pressed]="quality() === option">{{ option }}</button> }</div>
+                <div class="row"><span>EDGE</span>@for (option of edgeFinishes; track option) { <button type="button" (click)="setEdgeFinish(option)" [attr.aria-pressed]="edgeFinish() === option">{{ option }}</button> }</div>
                 <div class="row"><button type="button" class="desktop-tour" (click)="touring() ? stopTour() : startTour()">{{ touring() ? 'ツアー停止' : 'ツアー開始' }}</button><button type="button" (click)="resetView()">入口</button><button type="button" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()">MGK {{ profileOpen() ? '−' : '+' }}</button></div>
               </div>
             }
@@ -67,6 +69,7 @@ import { WhiteboxEngine, WorkFilter } from './whitebox-engine';
             <label>品質 <select #q [value]="quality()" (change)="setQuality(q.value)"><option value="high">High</option><option value="standard">Standard</option><option value="low">Low</option></select></label>
             <label>絞り込み <select #f (change)="setFilter(f.value)"><option value="all">All</option><option value="illust">illust</option><option value="movie">movie</option></select></label>
             <label>ゆらぎ <select #v (change)="setVariation(v.value)"><option value="1">あり</option><option value="0">なし</option></select></label><label>配置 <select #l (change)="setLayout(l.value)">@for (option of layouts; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+            <label>縁 <select #e [value]="edgeFinish()" (change)="setEdgeFinish(e.value)"><option value="glass">glass</option><option value="matte">matte</option></select></label>
             <button type="button" (click)="touring() ? stopTour() : startTour()">ツアー開始・停止</button><button type="button" (click)="resetView()">全体を見る</button><button type="button" (click)="command('previous')">前の作品</button><button type="button" (click)="command('next')">次の作品</button><button type="button" (click)="command('release')">フォーカス解除</button><span>WASD / Q・E / ドラッグ</span>
           </div>
         }
@@ -133,6 +136,8 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly debug = new URLSearchParams(window.location.search).get('debug') === '1';
   readonly filters: WorkFilter[] = ['all', 'illust', 'movie'];
   readonly qualities: Quality[] = ['high', 'standard', 'low'];
+  readonly edgeFinishes: EdgeFinish[] = ['glass', 'matte'];
+  readonly edgeFinish = signal<EdgeFinish>(new URLSearchParams(window.location.search).get('edges') === 'matte' ? 'matte' : 'glass');
   readonly layouts = [{ key: 'winding' as const, label: 'S: 曲線' }, ...(Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }))];
   private timer?: ReturnType<typeof setTimeout>;
   private readonly activity = new AbortController();
@@ -152,6 +157,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   }
   wake(): void { this.idle.set(false); clearTimeout(this.timer); this.timer = setTimeout(() => this.idle.set(true), 4000); }
   setQuality(value: string): void { if (value === 'high' || value === 'standard' || value === 'low') { this.quality.set(value); this.engine?.setQuality(value); } }
+  setEdgeFinish(value: string): void { if (value === 'glass' || value === 'matte') { this.edgeFinish.set(value); this.engine?.setEdgeFinish(value); } }
   setFilter(value: string): void { if (value === 'all' || value === 'illust' || value === 'movie') { this.filter.set(value); this.engine?.setFilter(value); } }
   setLayout(value: string): void { if (value === 'winding' || value in LAYOUTS) { this.layout.set(value as LayoutName | 'winding'); this.engine?.setLayout(value as LayoutName | 'winding'); } }
   setVariation(value: string): void { this.engine?.setVariation(Number(value)); }
