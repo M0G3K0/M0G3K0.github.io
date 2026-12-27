@@ -16,7 +16,7 @@ import { EdgeFinish } from './board-finish';
         <div #stats class="stats" [hidden]="!debug" aria-label="描画情報">描画を準備中…</div>
         <div class="hud" [class.idle]="idle()" [class.open]="profileOpen()" [class.focused]="position() > 0">
           <header class="hud-header">
-            <div class="wordmark">MGK // PORTFOLIO</div>
+            <div class="wordmark"><span>MGK</span><span class="wordmark-rest">// PORTFOLIO</span></div>
             @if (position()) { <button type="button" class="pill back" (click)="command('release')">← BACK</button> }
           </header>
           <div class="map-wrap"><canvas #map width="100" height="100" aria-label="ミニマップ。点は作品、円は現在地"></canvas></div>
@@ -43,7 +43,7 @@ import { EdgeFinish } from './board-finish';
               }
             </div>
           </nav>
-          <div class="index" aria-live="polite"><span>{{ position() ? (position() < 10 ? '0' + position() : position()) : '—' }}</span> / {{ total() }}@if (position()) { <small>FOCUS</small> }</div>
+          <div class="index" aria-live="polite"><span>{{ position() ? (position() < 10 ? '0' + position() : position()) : '—' }}</span> / {{ total() }}</div>
         </div>
         @if (zoomUrl()) {
           <div class="zoom" role="dialog" aria-modal="true" aria-label="画像の拡大">
@@ -79,16 +79,17 @@ import { EdgeFinish } from './board-finish';
     .hud button.pill:hover { text-decoration:none; }
     .hud button.pill:hover::before { background:rgba(255,255,255,.36); }
     .hud-header { position:absolute; top:20px; left:24px; display:grid; justify-items:start; gap:6px; }
-    .wordmark { font-size:13px; font-weight:600; letter-spacing:.06em; }
+    .wordmark { display:flex; align-items:baseline; gap:.45em; font-size:13px; font-weight:600; letter-spacing:.06em; }
+    .wordmark-rest { font-size:11px; font-weight:600; color:rgba(29,48,57,.58); letter-spacing:.08em; }
     .back { margin-left:0; }
     .map-wrap { position:absolute; top:20px; right:24px; } .map-wrap canvas { display:block; width:80px; height:80px; }
     .profile { position:absolute; right:24px; top:112px; display:flex; gap:12px; width:min(300px,calc(100% - 48px)); padding:12px; border-left:1px solid currentColor; background:var(--surface); font-size:12px; }
     .profile img { width:48px; height:48px; object-fit:cover; border-radius:50%; }
     .profile p { margin:5px 0 8px; } .profile a { color:inherit; margin-right:12px; }
-    .work-info { position:absolute; left:24px; bottom:104px; display:grid; gap:2px; max-width:30%; } .work-info strong { font-size:14px; } .work-info span { font-size:10px; text-transform:uppercase; }
+    .work-info { position:absolute; left:24px; bottom:76px; display:grid; gap:2px; max-width:30%; } .work-info strong { font-size:14px; } .work-info span { font-size:10px; text-transform:uppercase; }
     .controls { position:absolute; left:16px; bottom:16px; display:flex; gap:3px; align-items:end; }
     .row { display:flex; align-items:center; flex-wrap:wrap; gap:1px; } .row > span { padding:5px 8px; font-size:10px; }
-    .index { position:absolute; right:24px; bottom:24px; text-align:right; font-size:13px; } .index > span { font-size:36px; font-weight:200; } .index small { display:block; font-size:9px; letter-spacing:.1em; }
+    .index { position:absolute; right:24px; bottom:24px; text-align:right; font-size:13px; } .index > span { font-size:36px; font-weight:200; }
     .zoom-access { position:absolute; width:1px; height:1px; padding:0; min-width:0; min-height:0; overflow:hidden; clip-path:inset(50%); }
     .zoom-access:focus-visible { position:static; width:auto; height:auto; clip-path:none; overflow:visible; min-width:40px; min-height:40px; padding:5px 8px; }
     .zoom { position:absolute; inset:0; z-index:5; background:rgba(10,16,20,.95); display:grid; grid-template-rows:auto 1fr auto; color:white; }
@@ -98,7 +99,7 @@ import { EdgeFinish } from './board-finish';
     .zoom-controls { display:flex; justify-content:center; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
     .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
-    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:124px; max-width:65%; } .profile { right:16px; top:80px; } }
+    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .profile { right:16px; top:80px; } }
   `,
 })
 export class Whitebox implements AfterViewInit, OnDestroy {
