@@ -24,7 +24,7 @@ export class Navigation {
   private pitch = 0;
   // カメラの選択状態のみ。動画再生状態は Step 7 で別に管理する。
   private selected = -1;
-  private transition?: { from: THREE.Vector3; to: THREE.Vector3; yaw: number; pitch: number; elapsed: number };
+  private transition?: { points: THREE.Vector3[]; lengths: number[]; total: number; fromYaw: number; fromPitch: number; yaw: number; pitch: number; elapsed: number };
   private focused = false;
   private path: THREE.Vector3[] = [];
   private touring = false;
@@ -108,35 +108,38 @@ export class Navigation {
     let targetYaw = Math.atan2(-direction.x, -direction.z);
     targetYaw = this.yaw + THREE.MathUtils.euclideanModulo(targetYaw - this.yaw + Math.PI, 2 * Math.PI) - Math.PI;
     const path = findPath(this.camera.position, to, this.boards);
-    if (!path || path[path.length - 1].distanceTo(to) > 0.15) { this.focused = false; this.onSelectionChange(-1); return; }
-    this.path = path;
-    this.nextSegment(targetYaw, Math.asin(direction.y));
+    if (!path || path[path.length - 1].distanceTo(to) > 0.15) { this.selected = -1; this.transition = undefined; this.path = []; this.focused = false; this.onSelectionChange(-1); this.stopTour(); return; }
+    this.startPath(path, targetYaw, Math.asin(direction.y));
   }
 
   private walk(position: THREE.Vector3): void {
     this.focused = false; this.onSelectionChange(-1); this.velocity.set(0, 0, 0);
-    this.path = findPath(this.camera.position, position, this.boards) ?? [];
-    if (this.path.length) this.nextSegment(this.yaw, this.pitch);
+    const path = findPath(this.camera.position, position, this.boards) ?? [];
+    if (path.length) this.startPath(path, this.yaw, this.pitch);
   }
 
-  private nextSegment(yaw: number, pitch: number): void {
-    const to = this.path.shift();
-    if (to) this.transition = { from: this.camera.position.clone(), to, yaw, pitch, elapsed: 0 };
+  private startPath(path: THREE.Vector3[], yaw: number, pitch: number): void {
+    const points = [this.camera.position.clone(), ...path.map(p => p.clone())];
+    const lengths = points.slice(1).map((p, i) => p.distanceTo(points[i]));
+    this.path = [];
+    this.transition = { points, lengths, total: lengths.reduce((a, b) => a + b, 0), fromYaw: this.yaw, fromPitch: this.pitch, yaw, pitch, elapsed: 0 };
   }
 
   update(delta: number): void {
     const dt = Math.min(delta, 0.05);
     if (this.transition) {
       const t = this.transition;
-      const previous = Math.min(t.elapsed / NAVIGATION.focusDuration, 1);
       t.elapsed += dt;
       const progress = Math.min(t.elapsed / NAVIGATION.focusDuration, 1);
-      const ease = (x: number) => 1 - Math.pow(1 - x, 3);
-      const fraction = previous === 1 ? 1 : (ease(progress) - ease(previous)) / (1 - ease(previous));
-      this.camera.position.lerp(t.to, fraction);
-      this.yaw += (t.yaw - this.yaw) * fraction;
-      this.pitch += (t.pitch - this.pitch) * fraction;
-      if (progress === 1) { this.transition = undefined; if (this.path.length) this.nextSegment(t.yaw, t.pitch); }
+      const eased = 1 - Math.pow(1 - progress, 3);
+      let distance = eased * t.total;
+      let segment = 0;
+      while (segment < t.lengths.length - 1 && distance > t.lengths[segment]) distance -= t.lengths[segment++];
+      const length = t.lengths[segment];
+      this.camera.position.copy(t.points[segment]).lerp(t.points[segment + 1], length > 0 ? Math.min(1, distance / length) : 1);
+      this.yaw = THREE.MathUtils.lerp(t.fromYaw, t.yaw, eased);
+      this.pitch = THREE.MathUtils.lerp(t.fromPitch, t.pitch, eased);
+      if (progress === 1) this.transition = undefined;
     } else if (!this.focused) {
       const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));

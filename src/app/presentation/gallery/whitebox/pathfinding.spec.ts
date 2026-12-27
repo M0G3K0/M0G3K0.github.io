@@ -11,14 +11,14 @@ describe('floor movement', () => {
   board.position.set(0, 1.25, 0);
   board.updateMatrixWorld();
   it('stops before a board and keeps destinations inside the bounds', () => {
-    const start = new THREE.Vector3(0, 1.6, 4);
-    const stop = safeMove(start, new THREE.Vector3(0, 1.6, -4), [board]);
+    const start = new THREE.Vector3(0, 1.65, 4);
+    const stop = safeMove(start, new THREE.Vector3(0, 1.65, -4), [board]);
     expect(stop.z).toBeGreaterThan(0.42);
-    expect(safeMove(start, new THREE.Vector3(900, 1.6, 4), []).x).toBeLessThanOrEqual(500);
+    expect(safeMove(start, new THREE.Vector3(900, 1.65, 4), []).x).toBeLessThanOrEqual(500);
   });
   it('routes around a board or stops before it', () => {
-    const start = new THREE.Vector3(0, 1.6, 4);
-    const end = new THREE.Vector3(0, 1.6, -4);
+    const start = new THREE.Vector3(0, 1.65, 4);
+    const end = new THREE.Vector3(0, 1.65, -4);
     const path = findPath(start, end, [board]);
     expect(path).not.toBeNull();
     let current = start;
@@ -59,6 +59,18 @@ describe('curve layout', () => {
       }
     }
   });
+  it.each(['all', 'illust', 'movie'] as const)('keeps the %s artwork faces within 70 degrees from both entrances', filter => {
+    const selected = sizes.filter((_, index) => filter === 'all' || WORKS[index].type === filter);
+    const placements = winding(selected, 1.5);
+    const first = placements[0], nx = Math.sin(first.yaw), nz = Math.cos(first.yaw);
+    for (const entrance of [{ x: first.x + 6 * nx - 4 * nz, z: first.z + 6 * nz + 4 * nx }, { x: first.x + 8 * nx, z: first.z + 8 * nz }]) {
+      for (const p of placements) {
+        const dx = entrance.x - p.x, dz = entrance.z - p.z;
+        const cosine = (dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw)) / Math.hypot(dx, dz);
+        expect(cosine).toBeGreaterThanOrEqual(Math.cos(70 * Math.PI / 180) - 1e-9);
+      }
+    }
+  });
   it.each(['all', 'illust', 'movie'] as const)('can focus every %s work in the curve without losing the tour', filter => {
     const selected = sizes.filter((_, index) => filter === 'all' || WORKS[index].type === filter);
     const placements = winding(selected, 1.5);
@@ -70,7 +82,7 @@ describe('curve layout', () => {
       return board;
     });
     const camera = new THREE.PerspectiveCamera(54, 1.5, 0.1, 800);
-    camera.position.set(0, 1.6, 6);
+    camera.position.set(0, 1.65, 6);
     const navigation = new Navigation(camera, boards);
     const seen: number[] = [];
     navigation.setSelectionListener(index => seen.push(index));

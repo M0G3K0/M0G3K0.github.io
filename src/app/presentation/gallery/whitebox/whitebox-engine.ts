@@ -4,6 +4,7 @@ import { Command, Navigation, NavigationInput } from './navigation';
 import { Environment, Quality, selectQuality } from './environment';
 import { WORKS } from '../../../domain/works/works';
 import { ILLUST_RATIOS } from './board-sizes';
+import { boardDimensions } from './board-dimensions';
 
 // 配置は画像の実寸比を使い、縦横を引き伸ばさない。
 let illustIndex = 0;
@@ -42,7 +43,7 @@ export class WhiteboxEngine {
     this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.scene.background = new THREE.Color('#eeeeee');
-    this.camera.position.set(0, 1.6, 5);
+    this.camera.position.set(0, 1.65, 5);
     this.camera.lookAt(0, 1, -5);
     this.makeScene();
     this.environment = new Environment(this.scene, this.boards);
@@ -83,6 +84,7 @@ export class WhiteboxEngine {
       texture.colorSpace = THREE.SRGBColorSpace;
       const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
       const board = new THREE.Mesh(geometry, material);
+      board.userData['artworkSize'] = { width: height * ratio, height };
       const backingGeometry = new THREE.BoxGeometry(height * ratio, height, 0.03);
       const backingMaterial = new THREE.MeshLambertMaterial({ color: '#c6d0d4' });
       const backing = new THREE.Mesh(backingGeometry, backingMaterial);
@@ -143,7 +145,7 @@ export class WhiteboxEngine {
       return board.visible;
     });
     const sizes = this.activeBoards.map(board => {
-      const { width, height } = (board.geometry as THREE.PlaneGeometry).parameters;
+      const { width, height } = boardDimensions(board);
       const index = this.boards.indexOf(board);
       return { width, height, id: WORKS[index].image ?? WORKS[index].youtubeId ?? String(index) };
     });
@@ -183,7 +185,7 @@ export class WhiteboxEngine {
     if (hit) { this.command({ type: 'focus', index: this.activeBoards.indexOf(hit.object as THREE.Mesh) }); return; }
     const floorHit = new THREE.Vector3();
     if (raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), floorHit)) {
-      floorHit.y = 1.6;
+      floorHit.y = 1.65;
       this.command({ type: 'walk', position: floorHit });
     }
   }

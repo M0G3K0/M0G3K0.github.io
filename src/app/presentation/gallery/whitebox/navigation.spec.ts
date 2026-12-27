@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { Navigation } from './navigation';
-import { focusPosition } from './focus-position';
+import { focusPosition, focusWithNeighbors } from './focus-position';
 
 describe('Navigation', () => {
   it('projects an equally tall neighbor on the viewer side at least as tall', () => {
@@ -90,6 +90,54 @@ describe('Navigation', () => {
     expect(width).toBeLessThanOrEqual(0.701);
     expect(height).toBeLessThanOrEqual(0.581);
     expect(Math.max(width / 0.70, height / 0.58)).toBeCloseTo(1, 2);
+  });
+  it('checks neighboring projections without raycasting', () => {
+    const camera = new THREE.PerspectiveCamera(54, 16 / 9, 0.1, 800);
+    camera.updateProjectionMatrix();
+    const boards = [-3, 0, 3].map((x, i) => {
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+      board.position.set(x, 1.35, i === 1 ? 0 : -2); board.updateMatrixWorld(); return board;
+    });
+    const spy = vi.spyOn(THREE.Raycaster.prototype, 'intersectObjects');
+    const position = focusWithNeighbors(camera, boards, 1);
+    expect(position.y).toBe(1.65);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+  it('uses artwork dimensions when the mesh has thick geometry', () => {
+    const camera = new THREE.PerspectiveCamera(54, 16 / 9, 0.1, 800);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 0.2));
+    board.userData['artworkSize'] = { width: 2, height: 2 };
+    board.position.y = 1.35; board.updateMatrixWorld(); camera.updateProjectionMatrix();
+    camera.position.copy(focusPosition(camera, board, 0.58, 0.70));
+    camera.lookAt(board.position); camera.updateMatrixWorld();
+    const top = board.localToWorld(new THREE.Vector3(0, 1, 0)).project(camera);
+    const bottom = board.localToWorld(new THREE.Vector3(0, -1, 0)).project(camera);
+    expect((top.y - bottom.y) / 2).toBeCloseTo(0.58, 3);
+    expect(camera.position.y).toBe(1.65);
+  });
+  it('moves through a waypoint without restarting the easing', () => {
+    const { camera, navigation } = setup();
+    camera.position.set(0, 1.65, 0);
+    const internal = navigation as unknown as { startPath(path: THREE.Vector3[], yaw: number, pitch: number): void };
+    internal.startPath([new THREE.Vector3(1, 1.65, 0), new THREE.Vector3(2, 1.65, 0)], 0, 0);
+    let last = camera.position.x, steps: number[] = [];
+    for (let i = 0; i < 90; i++) { navigation.update(0.02); steps.push(camera.position.x - last); last = camera.position.x; }
+    const crossing = steps.findIndex((_, i) => i > 0 && steps.slice(0, i + 1).reduce((a, b) => a + b, 0) >= 1);
+    expect(crossing).toBeGreaterThan(0);
+    expect(steps[crossing + 1]).toBeGreaterThan(steps[crossing - 1] * 0.8);
+  });
+  it('clears the selected index after a blocked focus', () => {
+    const { navigation, board, camera } = setup();
+    const goal = focusPosition(camera, board, 0.58, 0.70);
+    const blocker = new THREE.Mesh(new THREE.PlaneGeometry(100, 2));
+    blocker.position.set(0, 1.25, goal.z); blocker.updateMatrixWorld();
+    navigation.setBoards([board, blocker]);
+    const seen: number[] = []; navigation.setSelectionListener(i => seen.push(i));
+    navigation.command({ type: 'focus', index: 0 });
+    expect(seen.at(-1)).toBe(-1);
+    navigation.command({ type: 'next' });
+    expect(seen.at(-2)).toBe(0);
   });
   it('responds to movement immediately, coasts after release and cancels focus', () => {
     const { camera, navigation } = setup();

@@ -50,9 +50,10 @@ export function winding(sizes: (BoardSize & { id: string })[], _gap: number, var
   high = Math.max(high, low);
   for (let i = 0; i < 48; i++) { const mid = (low + high) / 2; if (angle(mid) > 110 * Math.PI / 180) low = mid; else high = mid; }
   const radius = high, total = angle(radius);
-  const create = (factor: number): Placement[] => {
+  const create = (factors: number[]): Placement[] => {
   let theta = -total / 2;
   return sizes.map((size, i) => {
+    const factor = factors[i];
     if (i) theta += 2 * Math.asin(lengths[i - 1] / (2 * radius));
     const groupFirst = groups.indexOf(groups[i]);
     const radial = 0.5 * noise(sizes[groupFirst].id, 17) + 0.2 * noise(size.id, 23);
@@ -60,11 +61,31 @@ export function winding(sizes: (BoardSize & { id: string })[], _gap: number, var
     return { x: r * Math.sin(theta), z: -r * Math.cos(theta), y: 1.35 + 0.1 * noise(size.id, 31) * factor, yaw: -theta + noise(size.id, 41) * Math.PI / 30 * factor };
   });
   };
-  // 保守的な外接円で安全距離を確認し、危ない場合は揺らぎを縮める。
-  for (const factor of [1, 0.5, 0.25, 0]) {
-    const placements = create(factor);
-    const safe = placements.every((a, i) => placements.every((b, j) => i >= j || Math.hypot(a.x - b.x, a.z - b.z) >= (sizes[i].width + sizes[j].width) / 2 + 0.8));
-    if (safe) return placements;
+  // 減衰は干渉した板だけに適用し、他作品の揺らぎを保つ。
+  const factors = sizes.map(() => 1);
+  for (let pass = 0; pass < 12; pass++) {
+    const positions = create(factors);
+    const first = positions[0];
+    const nx = Math.sin(first.yaw), nz = Math.cos(first.yaw);
+    const entrances = [
+      { x: first.x + nx * 6 - nz * 4, z: first.z + nz * 6 + nx * 4 },
+      { x: first.x + nx * 8, z: first.z + nz * 8 },
+    ];
+    const baseline = create(sizes.map(() => 0));
+    const angle = (p: Placement, entrance: { x: number; z: number }) => {
+      const dx = entrance.x - p.x, dz = entrance.z - p.z;
+      return (dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw)) / Math.hypot(dx, dz);
+    };
+    const affected = new Set<number>();
+    positions.forEach((a, i) => {
+      // 基準方向でも70度を超える場合は揺らぎだけでは修正できない。
+      if (entrances.some(entrance => angle(a, entrance) < Math.cos(70 * Math.PI / 180) && angle(a, entrance) < angle(baseline[i], entrance))) affected.add(i);
+      positions.forEach((b, j) => {
+        if (j > i && Math.hypot(a.x - b.x, a.z - b.z) < (sizes[i].width + sizes[j].width) / 2 + 0.864) { affected.add(i); affected.add(j); }
+      });
+    });
+    if (!affected.size) return positions;
+    affected.forEach(i => { factors[i] = factors[i] < 0.002 ? 0 : factors[i] * 0.5; });
   }
-  return create(0);
+  return create(factors);
 }
