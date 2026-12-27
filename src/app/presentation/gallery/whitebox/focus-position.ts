@@ -1,10 +1,16 @@
 import * as THREE from 'three';
 import { boardDimensions } from './board-dimensions';
 
-// 目線高さを保ち、縦横どちらの上限にも収まる最も近い正面の鑑賞位置。
+export function nearerFaceNormal(camera: THREE.PerspectiveCamera, board: THREE.Mesh): THREE.Vector3 {
+  const front = new THREE.Vector3(0, 0, 1).transformDirection(board.matrixWorld);
+  const center = board.getWorldPosition(new THREE.Vector3());
+  return camera.position.clone().sub(center).dot(front) >= 0 ? front : front.negate();
+}
+
+// 目線高さを保ち、縦横どちらの上限にも収まる最も近い面の鑑賞位置。
 export function focusPosition(camera: THREE.PerspectiveCamera, board: THREE.Mesh, heightLimit: number, widthLimit: number): THREE.Vector3 {
   const { width, height } = boardDimensions(board);
-  const normal = new THREE.Vector3(0, 0, 1).transformDirection(board.matrixWorld);
+  const normal = nearerFaceNormal(camera, board);
   const center = board.getWorldPosition(new THREE.Vector3());
   const probe = camera.clone();
   const corners = [-1, 1].flatMap(x => [-1, 1].map(y =>

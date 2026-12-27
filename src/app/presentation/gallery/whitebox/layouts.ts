@@ -41,8 +41,22 @@ const FIELD_RULE = {
   jitterX: 1.1,
   jitterZ: 1.0,
   jitterY: 0.05,
-  yaw: Math.PI / 72,
 } as const;
+
+export const YAW_RULE = {
+  startLimit: Math.PI / 4,
+  hardLimit: Math.PI * 80 / 180,
+} as const;
+
+/** Count, order and aspect decide yaw. No per-work table. */
+export function boardYaw(count: number, index: number, aspect: number): number {
+  const order = count <= 1 ? 0 : (index / (count - 1)) * 2 - 1;
+  const aspectTerm = Math.tanh((aspect - 1) * 0.95);
+  const wave = Math.sin((index + 1) * 1.73 + aspect * 0.81 + count * 0.17);
+  const mixed = Math.max(-1, Math.min(1, order * 0.46 + aspectTerm * 0.34 + wave * 0.38));
+  const yaw = mixed * YAW_RULE.startLimit;
+  return Math.max(-YAW_RULE.hardLimit, Math.min(YAW_RULE.hardLimit, yaw));
+}
 
 const unit = (id: string, salt: number): number => {
   let hash = (2166136261 ^ salt) >>> 0;
@@ -102,7 +116,7 @@ export function winding(sizes: (BoardSize & { id: string })[], gap: number, vari
       x: x + noise(size.id, 29, variation) * FIELD_RULE.jitterX,
       y: 1.35 + noise(size.id, 31, variation) * FIELD_RULE.jitterY,
       z: z + noise(size.id, 17, variation) * FIELD_RULE.jitterZ,
-      yaw: noise(size.id, 41, variation) * FIELD_RULE.yaw,
+      yaw: boardYaw(sizes.length, i, size.width / Math.max(size.height, 1e-6)),
     };
   });
   return settle(placements, sizes, Math.max(gap, 0.9));

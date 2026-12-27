@@ -202,6 +202,19 @@ describe('Navigation', () => {
     expect(changes).toEqual([0, -1, 0, -1]);
   });
 
+  it('focuses the nearer back face without wrapping to the front', () => {
+    const { camera, board, navigation } = setup();
+    camera.position.set(0, 1.65, -8);
+    camera.lookAt(0, 1.25, 0);
+    navigation.reset(camera.position.clone(), new THREE.Vector3(0, 1.25, 0));
+    navigation.command({ type: 'focus', index: 0 });
+    for (let i = 0; i < 120; i++) navigation.update(0.02);
+    expect(camera.position.z).toBeLessThan(board.position.z);
+    const facing = new THREE.Vector3();
+    camera.getWorldDirection(facing);
+    expect(facing.z).toBeGreaterThan(0.7);
+  });
+
   it('raises look sensitivity by about 1.2 from the previous value', () => {
     expect(NAVIGATION.lookSensitivity).toBeCloseTo(0.0022 * 1.2, 6);
   });

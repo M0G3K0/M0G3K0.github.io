@@ -85,17 +85,12 @@ describe('depth layout', () => {
       }
     }
   });
-  it.each(['all', 'illust', 'movie'] as const)('keeps the %s artwork faces within 70 degrees from both entrances', filter => {
-    const selected = sizes.filter((_, index) => filter === 'all' || WORKS[index].type === filter);
-    const placements = winding(selected, 1.5);
-    const first = placements[0], nx = Math.sin(first.yaw), nz = Math.cos(first.yaw);
-    for (const entrance of [{ x: first.x + 6 * nx - 4 * nz, z: first.z + 6 * nz + 4 * nx }, { x: first.x + 8 * nx, z: first.z + 8 * nz }]) {
-      for (const p of placements) {
-        const dx = entrance.x - p.x, dz = entrance.z - p.z;
-        const cosine = (dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw)) / Math.hypot(dx, dz);
-        expect(cosine).toBeGreaterThanOrEqual(Math.cos(70 * Math.PI / 180) - 1e-9);
-      }
-    }
+  it('orients boards from count, order and aspect within 80 degrees', () => {
+    const placements = winding(sizes, 1.5);
+    const yaws = placements.map(placement => placement.yaw);
+    expect(yaws.every(yaw => Math.abs(yaw) <= Math.PI * 80 / 180 + 1e-9)).toBe(true);
+    expect(Math.max(...yaws) - Math.min(...yaws)).toBeGreaterThan(Math.PI / 9);
+    expect(winding(sizes, 1.5).map(placement => placement.yaw)).toEqual(yaws);
   });
   it.each([
     { filter: 'all' as const, aspect: 1.5, fov: 54 },

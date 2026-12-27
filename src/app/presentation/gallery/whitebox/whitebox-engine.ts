@@ -94,25 +94,37 @@ export class WhiteboxEngine {
         texture.needsUpdate = true;
       });
       texture.colorSpace = THREE.SRGBColorSpace;
-      const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, transparent: true, opacity: 1 });
-      // 作品の色を大きく変えず、上からの柔らかい光を薄く加える。
-      material.onBeforeCompile = shader => {
-        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
-          .replace('#include <uv_vertex>', '#include <uv_vertex>\nartworkHeight = uv.y;');
-        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
-          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.92, 1.0, clamp(artworkHeight, 0.0, 1.0));');
+      const shadeArtwork = (material: THREE.MeshBasicMaterial): void => {
+        // 作品の色を大きく変えず、上からの柔らかい光を薄く加える。
+        material.onBeforeCompile = shader => {
+          shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
+            .replace('#include <uv_vertex>', '#include <uv_vertex>\nartworkHeight = uv.y;');
+          shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
+            .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.92, 1.0, clamp(artworkHeight, 0.0, 1.0));');
+        };
       };
+      const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, transparent: true, opacity: 1 });
+      shadeArtwork(material);
       const board = new THREE.Mesh(geometry, material);
       board.userData['artworkSize'] = { width: height * ratio, height };
+      board.userData['artworkFace'] = 'front';
       const backingGeometry = new THREE.BoxGeometry(height * ratio, height, BOARD_THICKNESS);
       const backing = new THREE.Mesh(backingGeometry, backingMaterials(this.edgeFinish, this.matteBoardMaterial, this.glassEdgeMaterial));
       backing.position.z = -0.017;
       board.add(backing);
-      this.geometries.push(backingGeometry);
+      const backGeometry = new THREE.PlaneGeometry(height * ratio, height);
+      const backMaterial = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, transparent: true, opacity: 1 });
+      shadeArtwork(backMaterial);
+      const back = new THREE.Mesh(backGeometry, backMaterial);
+      back.rotation.y = Math.PI;
+      back.position.z = -BOARD_THICKNESS - 0.004;
+      back.userData['artworkFace'] = 'back';
+      board.add(back);
+      this.geometries.push(backingGeometry, backGeometry);
       this.scene.add(board);
       this.boards.push(board);
       this.geometries.push(geometry);
-      this.materials.push(material);
+      this.materials.push(material, backMaterial);
       this.textures.push(texture);
     });
   }
@@ -145,10 +157,13 @@ export class WhiteboxEngine {
   setSelectionListener(listener: (position: number, total: number, title: string, kind: string) => void): void {
     this.navigation.setSelectionListener(index => {
       this.selected = index;
-      this.boards.forEach((item, i) => {
-        const material = item.material as THREE.MeshBasicMaterial;
+      this.boards.forEach(item => {
         const fog = item !== this.activeBoards[index];
-        if (material.fog !== fog) { material.fog = fog; material.needsUpdate = true; }
+        const faces = [item, item.children.find(child => child.userData['artworkFace'] === 'back')].filter(Boolean) as THREE.Mesh[];
+        faces.forEach(face => {
+          const material = face.material as THREE.MeshBasicMaterial;
+          if (material.fog !== fog) { material.fog = fog; material.needsUpdate = true; }
+        });
       });
       const board = this.activeBoards[index];
       const workIndex = board ? this.boards.indexOf(board) : -1;
@@ -205,11 +220,18 @@ export class WhiteboxEngine {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1), this.camera);
-    const hits = raycaster.intersectObjects(this.activeBoards);
+    const hits = raycaster.intersectObjects(this.activeBoards, true);
     for (const hit of hits) {
-      const board = hit.object as THREE.Mesh;
+      if (!hit.object.userData['artworkFace']) continue;
+      let object: THREE.Object3D | null = hit.object;
+      let board: THREE.Mesh | undefined;
+      while (object) {
+        const match = this.activeBoards.find(item => item === object);
+        if (match) { board = match; break; }
+        object = object.parent;
+      }
+      if (!board) continue;
       const index = this.activeBoards.indexOf(board);
-      if (index < 0) continue;
       const opacity = (board.material as THREE.MeshBasicMaterial).opacity;
       if (index !== this.selected && hitsThrough(opacity)) continue;
       if (index === this.selected && this.navigation.isFocusSettled()) { this.zoomListener?.(); return; }
@@ -256,10 +278,13 @@ export class WhiteboxEngine {
     this.boards.forEach(board => {
       const focused = this.selected >= 0 && board === this.activeBoards[this.selected];
       const opacity = proximityOpacity(this.camera.position.distanceTo(board.position), focused);
-      const material = board.material as THREE.MeshBasicMaterial;
-      material.opacity = opacity;
-      material.depthWrite = opacity > 0.98;
-      const backing = board.children[0];
+      const faces = [board, board.children.find(child => child.userData['artworkFace'] === 'back')].filter(Boolean) as THREE.Mesh[];
+      faces.forEach(face => {
+        const material = face.material as THREE.MeshBasicMaterial;
+        material.opacity = opacity;
+        material.depthWrite = opacity > 0.98;
+      });
+      const backing = board.children.find(child => !child.userData['artworkFace']);
       if (backing) backing.visible = opacity > 0.98;
     });
   }
