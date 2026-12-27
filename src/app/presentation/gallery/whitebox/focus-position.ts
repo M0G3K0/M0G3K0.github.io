@@ -28,3 +28,37 @@ export function focusPosition(camera: THREE.PerspectiveCamera, board: THREE.Mesh
   position.y = 1.6;
   return position;
 }
+
+// PC は隣の見え方を確認し、58%から48%まで正面軸上で後退する。
+export function focusWithNeighbors(camera: THREE.PerspectiveCamera, boards: THREE.Mesh[], index: number): THREE.Vector3 {
+  const board = boards[index];
+  const start = focusPosition(camera, board, 0.58, 0.70);
+  if (camera.aspect < 0.8 || boards.length < 3) return start;
+  const end = focusPosition(camera, board, 0.48, 0.70);
+  const neighbors = index === 0 ? [1, 2] : index === boards.length - 1 ? [index - 2, index - 1] : [index - 1, index + 1];
+  const center = board.getWorldPosition(new THREE.Vector3());
+  const probe = camera.clone();
+  const ray = new THREE.Raycaster();
+  const visible = (item: THREE.Mesh): number => {
+    const { width, height } = (item.geometry as THREE.PlaneGeometry).parameters;
+    let count = 0;
+    for (let x = 0; x < 9; x++) {
+      let column = false;
+      for (let y = 0; y < 5; y++) {
+        const point = item.localToWorld(new THREE.Vector3(width * ((x + 0.5) / 9 - 0.5), height * ((y + 0.5) / 5 - 0.5), 0));
+        const screen = point.clone().project(probe);
+        if (Math.abs(screen.x) >= 1 || Math.abs(screen.y) >= 1 || screen.z < -1 || screen.z > 1) continue;
+        ray.set(probe.position, point.clone().sub(probe.position).normalize());
+        if (ray.intersectObjects(boards, false)[0]?.object === item) column = true;
+      }
+      if (column) count++;
+    }
+    return count;
+  };
+  for (let step = 0; step <= 10; step++) {
+    probe.position.copy(start).lerp(end, step / 10);
+    probe.lookAt(center); probe.updateMatrixWorld();
+    if (visible(board) === 9 && neighbors.every(i => visible(boards[i]) >= 2)) return probe.position.clone();
+  }
+  return start;
+}

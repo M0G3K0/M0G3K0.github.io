@@ -160,8 +160,12 @@ export class WhiteboxEngine {
   resetView(): void {
     this.navigation.stopTour();
     if (!this.activeBoards.length) return;
-    const position = new THREE.Vector3(0, 1.6, this.camera.aspect < 0.8 ? 15 : 8);
-    const target = new THREE.Vector3(0, 1.6, -8);
+    const first = this.activeBoards[0];
+    const normal = new THREE.Vector3(0, 0, 1).transformDirection(first.matrixWorld);
+    const position = first.position.clone().addScaledVector(normal, this.camera.aspect < 0.8 ? 8 : 6);
+    position.y = 1.65;
+    const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
+    const target = first.position.clone().lerp(next.position, 0.7);
     this.navigation.reset(position, target);
   }
 

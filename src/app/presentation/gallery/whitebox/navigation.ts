@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { findPath, safeMove } from './pathfinding';
-import { focusPosition } from './focus-position';
+import { focusWithNeighbors } from './focus-position';
 
 // Step 2 の操作検証用。実機で触って調整する値。
 export const NAVIGATION = {
@@ -103,7 +103,7 @@ export class Navigation {
     this.focused = true;
     this.velocity.set(0, 0, 0);
     const center = board.getWorldPosition(new THREE.Vector3());
-    const to = focusPosition(this.camera, board, NAVIGATION.focusHeight, NAVIGATION.focusWidth);
+    const to = focusWithNeighbors(this.camera, this.boards, index);
     const direction = center.clone().sub(to).normalize();
     let targetYaw = Math.atan2(-direction.x, -direction.z);
     targetYaw = this.yaw + THREE.MathUtils.euclideanModulo(targetYaw - this.yaw + Math.PI, 2 * Math.PI) - Math.PI;
