@@ -17,7 +17,7 @@ import { EdgeFinish } from './board-finish';
         <div class="hud" [class.idle]="idle()" [class.open]="profileOpen()" [class.focused]="position() > 0">
           <header class="hud-header">
             @if (position()) { <button type="button" class="pill back" (click)="command('release')">← BACK</button> }
-            <button type="button" class="wordmark" (click)="resetView()" aria-label="入口へ戻る">MGK // PORTFOLIO</button>
+            <div class="wordmark">MGK // PORTFOLIO</div>
           </header>
           <div class="map-wrap"><canvas #map width="100" height="100" aria-label="ミニマップ。点は作品、円は現在地"></canvas></div>
           @if (profileOpen()) {
@@ -59,7 +59,7 @@ import { EdgeFinish } from './board-finish';
             <label>品質 <select #q [value]="quality()" (change)="setQuality(q.value)"><option value="high">High</option><option value="standard">Standard</option><option value="low">Low</option></select></label>
             <label>ゆらぎ <select #v (change)="setVariation(v.value)"><option value="1">あり</option><option value="0">なし</option></select></label><label>配置 <select #l (change)="setLayout(l.value)">@for (option of layouts; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>縁 <select #e [value]="edgeFinish()" (change)="setEdgeFinish(e.value)"><option value="glass">glass</option><option value="matte">matte</option></select></label>
-            <button type="button" (click)="touring() ? stopTour() : startTour()">ツアー開始・停止</button><button type="button" (click)="resetView()">全体を見る</button><button type="button" (click)="command('previous')">前の作品</button><button type="button" (click)="command('next')">次の作品</button><button type="button" (click)="command('release')">フォーカス解除</button><span>WASD / Q・E / ドラッグ</span>
+            <button type="button" (click)="touring() ? stopTour() : startTour()">ツアー開始・停止</button><button type="button" (click)="command('previous')">前の作品</button><button type="button" (click)="command('next')">次の作品</button><button type="button" (click)="command('release')">フォーカス解除</button><span>WASD / Q・E / ドラッグ</span>
           </div>
         }
       }
@@ -77,7 +77,7 @@ import { EdgeFinish } from './board-finish';
     .pill { color:#2a3338; background:rgba(255,255,255,.42); border:1px solid rgba(42,51,56,.38); border-radius:999px; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); padding:6px 12px; }
     .pill:hover { text-decoration:none; background:rgba(255,255,255,.58); }
     .hud-header { position:absolute; top:20px; left:24px; display:grid; justify-items:start; }
-    .wordmark { font-size:13px; font-weight:600; letter-spacing:.06em; min-height:0; padding:0; }
+    .wordmark { font-size:13px; font-weight:600; letter-spacing:.06em; }
     .back { margin-left:0; }
     .map-wrap { position:absolute; top:20px; right:24px; } .map-wrap canvas { display:block; width:80px; height:80px; }
     .profile { position:absolute; right:24px; top:112px; display:flex; gap:12px; width:min(300px,calc(100% - 48px)); padding:12px; border-left:1px solid currentColor; background:var(--surface); font-size:12px; }
@@ -192,7 +192,6 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   }
   startTour(): void { this.engine?.startTour(); }
   stopTour(): void { this.engine?.stopTour(); }
-  resetView(): void { this.engine?.resetView(); }
   command(type: 'next' | 'previous' | 'release'): void { this.engine?.command({ type }); }
   ngOnDestroy(): void { this.activity.abort(); clearTimeout(this.timer); this.engine?.dispose(); }
 }

@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { findPath, safeMove } from './pathfinding';
 import { focusWithNeighbors } from './focus-position';
-import { artworkLookRange, easeYaw, resistYaw } from './look-range';
 
 // Step 2 の操作検証用。実機で触って調整する値。
 export const NAVIGATION = {
@@ -15,7 +14,6 @@ export const NAVIGATION = {
 export type Command =
   | { type: 'move'; x: number; y: number; z: number }
   | { type: 'look'; x: number; y: number }
-  | { type: 'lookEnd' }
   | { type: 'focus'; index: number }
   | { type: 'walk'; position: THREE.Vector3 }
   | { type: 'next' | 'previous' | 'release' };
@@ -25,7 +23,6 @@ export class Navigation {
   private readonly movement = new THREE.Vector3();
   private yaw = 0;
   private pitch = 0;
-  private looking = false;
   // カメラの選択状態のみ。動画再生状態は Step 7 で別に管理する。
   private selected = -1;
   private transition?: { points: THREE.Vector3[]; lengths: number[]; total: number; fromYaw: number; fromPitch: number; yaw: number; pitch: number; elapsed: number };
@@ -70,7 +67,7 @@ export class Navigation {
   }
 
   reset(position: THREE.Vector3, target: THREE.Vector3): void {
-    this.transition = undefined; this.focused = false; this.selected = -1; this.looking = false; this.onSelectionChange(-1);
+    this.transition = undefined; this.focused = false; this.selected = -1; this.onSelectionChange(-1);
     this.velocity.set(0, 0, 0); this.movement.set(0, 0, 0);
     this.camera.position.copy(position);
     const direction = target.clone().sub(position).normalize();
@@ -89,12 +86,8 @@ export class Navigation {
       case 'look':
         this.transition = undefined;
         this.focused = false; this.onSelectionChange(-1);
-        this.looking = true;
-        this.yaw = resistYaw(this.yaw, -command.x * NAVIGATION.lookSensitivity, this.lookRange());
+        this.yaw -= command.x * NAVIGATION.lookSensitivity;
         this.pitch = THREE.MathUtils.clamp(this.pitch - command.y * NAVIGATION.lookSensitivity, -NAVIGATION.pitchLimit, NAVIGATION.pitchLimit);
-        break;
-      case 'lookEnd':
-        this.looking = false;
         break;
       case 'walk': this.walk(command.position); break;
       case 'focus': this.focus(command.index); break;
@@ -161,7 +154,6 @@ export class Navigation {
       const desiredPosition = this.camera.position.clone().addScaledVector(this.velocity, dt);
       this.camera.position.copy(safeMove(this.camera.position, desiredPosition, this.boards));
       // 配置範囲は案や作品数で変わるため、固定境界でカメラを引き戻さない。
-      if (!this.looking) this.yaw = easeYaw(this.yaw, this.lookRange(), dt);
     }
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.set(this.pitch, this.yaw, 0);
@@ -173,10 +165,6 @@ export class Navigation {
         else this.stopTour();
       }
     }
-  }
-
-  private lookRange(): { start: number; end: number } | null {
-    return artworkLookRange(this.camera.position, this.boards.map(board => board.position));
   }
 }
 
@@ -210,11 +198,10 @@ export class NavigationInput {
       const p = this.pointer;
       if (!p || p.id !== e.pointerId) return;
       this.pointer = undefined;
-      if (p.dragged) this.send({ type: 'lookEnd' });
-      else if (performance.now() - p.started < 600) this.pick(e.clientX, e.clientY);
+      if (!p.dragged && performance.now() - p.started < 600) this.pick(e.clientX, e.clientY);
     }, options);
-    canvas.addEventListener('pointercancel', () => { this.pointer = undefined; this.send({ type: 'lookEnd' }); }, options);
-    canvas.addEventListener('lostpointercapture', () => { this.pointer = undefined; this.send({ type: 'lookEnd' }); }, options);
+    canvas.addEventListener('pointercancel', () => { this.pointer = undefined; }, options);
+    canvas.addEventListener('lostpointercapture', () => { this.pointer = undefined; }, options);
   }
   private move(): void {
     const has = (key: string) => Number(this.keys.has(key));
