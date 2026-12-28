@@ -7,7 +7,7 @@ import { EdgeFinish } from './board-finish';
 import { selectedIndexLabel } from './hud-index';
 import { hudTrialClass, parseHudTrial, type HudTrial } from './hud-trial';
 import { canShowPlayAffordance, initialVideoUiState, isVideoViewing, parseVideoTrial, reduceVideoUi, VIDEO_MOCK_NOTE, type VideoTrial, type VideoUiState } from './video-ui';
-import { fitFacingPlayer, letterbox16x9, type ScreenRect } from './video-projection';
+import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from './video-projection';
 
 @Component({
   selector: 'app-whitebox',
@@ -336,7 +336,13 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   }
   private layoutVideoSurface(): void {
     const viewport = { width: this.container.nativeElement.clientWidth, height: this.container.nativeElement.clientHeight };
-    const player = fitFacingPlayer(this.engine?.getFocusedScreenRect() ?? null, viewport);
+    const exclusions = ['.work-info', '.index', '.controls', '.hud-header'].flatMap(selector => {
+      const node = this.container.nativeElement.querySelector(selector);
+      if (!node) return [];
+      const box = node.getBoundingClientRect();
+      return [{ left: box.left, top: box.top, width: box.width, height: box.height }];
+    });
+    const player = avoidHudOverlap(fitFacingPlayer(this.engine?.getFocusedScreenRect() ?? null, viewport), exclusions, viewport);
     this.playerRect.set(player);
     this.pictureRect.set(letterbox16x9({ left: 0, top: 0, width: player.width, height: player.height }));
   }

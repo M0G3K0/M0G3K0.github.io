@@ -7,7 +7,7 @@ import {
   reduceVideoUi,
   type VideoSyncInput,
 } from './video-ui';
-import { fitFacingPlayer, letterbox16x9, rectFromNdcCorners, rectsOverlap } from './video-projection';
+import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, rectFromNdcCorners, rectsOverlap } from './video-projection';
 
 const movieReady = (overrides: Partial<VideoSyncInput> = {}): VideoSyncInput => ({
   debug: true,
@@ -77,9 +77,12 @@ describe('video trial', () => {
     expect(picture.width / picture.height).toBeCloseTo(16 / 9);
     expect(picture.width).toBeLessThanOrEqual(player.width + 1e-6);
     expect(picture.height).toBeLessThanOrEqual(player.height + 1e-6);
-    const title = { left: 16, top: 320 - 68, width: 180, height: 28 };
-    const index = { left: 568 - 90, top: 320 - 62, width: 74, height: 46 };
-    expect(rectsOverlap(player, title)).toBe(false);
-    expect(rectsOverlap(player, index)).toBe(false);
+    const title = { left: 16, top: 216, width: 140, height: 36 };
+    const index = { left: 568 - 90, top: 258, width: 74, height: 46 };
+    const cleared = avoidHudOverlap(player, [title, index], { width: 568, height: 320 });
+    expect(cleared.width).toBeGreaterThanOrEqual(200);
+    expect(cleared.height).toBeGreaterThanOrEqual(200);
+    expect(rectsOverlap(cleared, title)).toBe(false);
+    expect(rectsOverlap(cleared, index)).toBe(false);
   });
 });

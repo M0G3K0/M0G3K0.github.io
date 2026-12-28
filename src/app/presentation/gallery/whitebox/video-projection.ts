@@ -87,3 +87,29 @@ export function letterbox16x9(surface: ScreenRect): ScreenRect {
 export function rectsOverlap(a: ScreenRect, b: ScreenRect): boolean {
   return a.left < b.left + b.width && a.left + a.width > b.left && a.top < b.top + b.height && a.top + a.height > b.top;
 }
+
+/** 作品名・番号と重なるときは、200px を保ったままプレーヤーをずらす。 */
+export function avoidHudOverlap(
+  player: ScreenRect,
+  exclusions: ScreenRect[],
+  viewport: ViewportSize,
+  minSize = 200,
+  gap = 8,
+): ScreenRect {
+  let next = { ...player };
+  for (const zone of exclusions) {
+    if (!rectsOverlap(next, zone)) continue;
+    if (zone.top + zone.height / 2 >= viewport.height / 2 && zone.left + zone.width / 2 < viewport.width / 2) {
+      const left = Math.min(zone.left + zone.width + gap, viewport.width - minSize);
+      next = { ...next, left, width: Math.max(minSize, Math.min(next.width, viewport.width - left - gap)) };
+    } else if (zone.top + zone.height / 2 >= viewport.height / 2) {
+      const right = Math.max(zone.left - gap, minSize);
+      next = { ...next, width: Math.max(minSize, Math.min(next.width, right - next.left)) };
+    } else if (zone.top < viewport.height / 2 && zone.top + zone.height + gap + next.height <= viewport.height) {
+      next = { ...next, top: Math.max(next.top, zone.top + zone.height + gap) };
+    }
+  }
+  next.left = clamp(next.left, 0, Math.max(0, viewport.width - next.width));
+  next.top = clamp(next.top, 0, Math.max(0, viewport.height - next.height));
+  return next;
+}
