@@ -1,4 +1,8 @@
 export type WaterTrial = 'current' | 'ripple' | 'depth' | 'floor';
+export type WaterMotion = 'still' | 'drift';
+export type WaterLook = 'ghost' | 'melt' | 'soft' | 'wash' | 'contact';
+export type DustTrial = 'current' | 'nearoff' | 'off' | 'modest';
+export type WalkRippleTrial = 'current' | 'modest';
 
 /** 現行の波。比較の基準値。製品プレビュー既定は floor。 */
 export const CURRENT_WATER = {
@@ -96,7 +100,7 @@ export const FLOOR_WATER = {
   reflectionChroma: 0.78,
 } as const;
 
-/** 製品既定の歩行波紋。通常視角ではほぼ見えない現行値。 */
+/** 比較用の旧歩行波紋。通常視角ではほぼ見えない現行値。 */
 export const CURRENT_WALK_RIPPLE = {
   spawnDistance: 0.8,
   ahead: 2,
@@ -128,6 +132,21 @@ export const FLOOR_WALK_RIPPLE = {
   fadeIn: 0.16,
   rings: 4,
   color: [0.50, 0.58, 0.64] as const,
+  band: [0.655, 0.675, 0.705, 0.725] as const,
+} as const;
+
+/** 歩行波紋の控えめ比較。元の FLOOR_WALK_RIPPLE は残す。採用値ではない。 */
+export const MODEST_WALK_RIPPLE = {
+  spawnDistance: 1.05,
+  ahead: 2.4,
+  life: 1.15,
+  startScale: 1.35,
+  expand: 2.8,
+  alpha: 0.11,
+  fadeIn: 0.22,
+  rings: 2,
+  color: [0.50, 0.58, 0.64] as const,
+  band: [0.674, 0.684, 0.696, 0.706] as const,
 } as const;
 
 /** 詳細・次へ・床クリックなどの自動移動では歩行波紋を出さない。ツアーは従来どおり移動量で出す。 */
@@ -135,10 +154,121 @@ export function shouldSpawnFloorRipple(touring: boolean, transitioning: boolean)
   return touring || !transitioning;
 }
 
+/** 比較用。製品既定は静止のまま。採用値ではない。 */
+export const FLOOR_DRIFT = {
+  periodX: 13,
+  periodZ: 17,
+  periodD: 19,
+  periodBreath: 15,
+  lattice: 0.62,
+  ampX: 0.0046,
+  ampY: 0.0032,
+  sheen: 0.034,
+  floorBreath: 0.018,
+  nearAtten: 1,
+  farAtten: 0.22,
+  breathMin: 0.92,
+  breathAmp: 0.08,
+} as const;
+
 export function parseWaterTrial(debug: boolean, value: string | null): WaterTrial {
   if (!debug) return 'floor';
   if (value === 'current' || value === 'ripple' || value === 'depth' || value === 'floor') return value;
   return 'floor';
+}
+
+export function parseWaterMotion(debug: boolean, value: string | null): WaterMotion {
+  if (!debug) return 'still';
+  return value === 'drift' ? 'drift' : 'still';
+}
+
+/** 縦に溶ける反射。追加の render pass は使わない。採用値ではない。 */
+export const FLOOR_MELT = {
+  highSoft: 0.0016,
+  mirrorSoft: 0.0022,
+  fadeStart: 0.02,
+  fadeEnd: 0.40,
+  keepNear: 0.22,
+  mirrorKeepFar: 0.08,
+} as const;
+
+/** 遠景だけを残す控えめ案。完全なしとの比較用。 */
+export const DUST_MODEST = {
+  size: 0.022,
+  opacity: 0.1,
+} as const;
+
+/**
+ * melt を土台にした水面比較。単一サンプルのまま、下端と遠景を連続で溶かし、
+ * 横方向の不規則な変位で矩形の輪郭を崩す。採用値ではない。
+ */
+export const FLOOR_WASH = {
+  ampX: 0.0054,
+  ampY: 0.00135,
+  freqA: 2.15,
+  freqB: 1.37,
+  freqC: 3.41,
+  freqD: 0.83,
+  freqE: 0.61,
+  freqF: 4.07,
+  keepAway: 0.08,
+  keepContact: 0.92,
+  fadeStart: 0.28,
+  contactFadeStart: 0.48,
+  reachScale: 0.70,
+  reachPad: 0.42,
+  farStart: 0.38,
+  farEnd: 0.94,
+  keepFar: 0.14,
+  mirrorKeepFar: 0.02,
+  mirrorFadeEnd: 0.98,
+} as const;
+
+export function parseWaterLook(debug: boolean, value: string | null): WaterLook {
+  if (debug && (value === 'ghost' || value === 'melt' || value === 'soft' || value === 'contact')) return value;
+  return 'wash';
+}
+
+export function parseWalkRippleTrial(debug: boolean, value: string | null): WalkRippleTrial {
+  return debug && value === 'current' ? 'current' : 'modest';
+}
+
+export function floorWalkRipple(trial: WalkRippleTrial) {
+  return trial === 'modest' ? MODEST_WALK_RIPPLE : FLOOR_WALK_RIPPLE;
+}
+
+export function parseDustTrial(debug: boolean, value: string | null): DustTrial {
+  if (debug && (value === 'current' || value === 'nearoff' || value === 'modest')) return value;
+  return 'off';
+}
+
+export function usesMeltLook(look: WaterLook): boolean {
+  return look === 'soft' || usesSingleSampleLook(look);
+}
+
+export function usesWashLook(look: WaterLook): boolean {
+  return look === 'wash' || look === 'contact';
+}
+
+export function usesSingleSampleLook(look: WaterLook): boolean {
+  return look === 'melt' || usesWashLook(look);
+}
+
+export function floorDriftPhase(timeSec: number): { x: number; z: number; d: number; breath: number } {
+  const t = Math.max(0, timeSec);
+  const tau = Math.PI * 2;
+  const breathWave = 0.5 + 0.5 * Math.sin(t * (tau / FLOOR_DRIFT.periodBreath));
+  return {
+    x: t * (tau / FLOOR_DRIFT.periodX),
+    z: t * (tau / FLOOR_DRIFT.periodZ),
+    d: t * (tau / FLOOR_DRIFT.periodD),
+    breath: FLOOR_DRIFT.breathMin + FLOOR_DRIFT.breathAmp * breathWave,
+  };
+}
+
+export function floorDriftAttenuation(distance: number, fadeDistance = 40): number {
+  const t = Math.min(1, Math.max(0, distance / fadeDistance));
+  return FLOOR_DRIFT.nearAtten + (FLOOR_DRIFT.farAtten - FLOOR_DRIFT.nearAtten) * t;
 }
 
 export function usesFineWaves(trial: WaterTrial): boolean {

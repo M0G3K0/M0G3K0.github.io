@@ -10,7 +10,22 @@ import {
   floorTint,
   FLOOR_RIPPLE_BAND,
   mirrorOpacity,
+  DUST_MODEST,
+  FLOOR_DRIFT,
+  FLOOR_MELT,
+  FLOOR_WASH,
+  MODEST_WALK_RIPPLE,
+  floorDriftAttenuation,
+  floorDriftPhase,
+  floorWalkRipple,
+  parseDustTrial,
+  parseWalkRippleTrial,
+  parseWaterLook,
+  parseWaterMotion,
   parseWaterTrial,
+  usesMeltLook,
+  usesSingleSampleLook,
+  usesWashLook,
   reflectionMix,
   shouldSpawnFloorRipple,
   walkRippleBandRadius,
@@ -28,6 +43,99 @@ describe('water trial', () => {
     expect(parseWaterTrial(true, 'ripple')).toBe('ripple');
     expect(parseWaterTrial(true, 'depth')).toBe('depth');
     expect(parseWaterTrial(true, 'floor')).toBe('floor');
+    expect(parseWaterMotion(false, 'drift')).toBe('still');
+    expect(parseWaterMotion(true, null)).toBe('still');
+    expect(parseWaterMotion(true, 'drift')).toBe('drift');
+    expect(parseWaterLook(false, 'ghost')).toBe('wash');
+    expect(parseWaterLook(false, 'contact')).toBe('wash');
+    expect(parseWaterLook(true, null)).toBe('wash');
+    for (const look of ['ghost', 'melt', 'soft', 'wash', 'contact']) expect(parseWaterLook(true, look)).toBe(look);
+    expect(parseDustTrial(false, 'current')).toBe('off');
+    expect(parseDustTrial(true, null)).toBe('off');
+    for (const dust of ['current', 'nearoff', 'off', 'modest']) expect(parseDustTrial(true, dust)).toBe(dust);
+    expect(parseWalkRippleTrial(false, 'current')).toBe('modest');
+    expect(parseWalkRippleTrial(true, null)).toBe('modest');
+    expect(parseWalkRippleTrial(true, 'current')).toBe('current');
+    expect(parseWalkRippleTrial(true, 'modest')).toBe('modest');
+  });
+
+  it('uses a single wash sample for contact and only delays the start of the fade', () => {
+    expect(usesWashLook('contact')).toBe(true);
+    expect(usesSingleSampleLook('contact')).toBe(true);
+    expect(FLOOR_WASH.contactFadeStart).toBeGreaterThan(FLOOR_WASH.fadeStart);
+    expect(FLOOR_WASH.contactFadeStart).toBeLessThan(FLOOR_WASH.reachPad + 2 * FLOOR_WASH.reachScale);
+    expect(MODEST_WALK_RIPPLE).toMatchObject({ rings: 2, life: 1.15, expand: 2.8, alpha: 0.11 });
+  });
+
+  it('keeps melt and soft comparison taps far below the ghost offsets', () => {
+    expect(usesMeltLook('ghost')).toBe(false);
+    expect(usesMeltLook('melt')).toBe(true);
+    expect(usesMeltLook('soft')).toBe(true);
+    expect(usesMeltLook('wash')).toBe(true);
+    expect(usesWashLook('melt')).toBe(false);
+    expect(usesWashLook('wash')).toBe(true);
+    expect(usesSingleSampleLook('melt')).toBe(true);
+    expect(usesSingleSampleLook('wash')).toBe(true);
+    expect(usesSingleSampleLook('soft')).toBe(false);
+    expect(FLOOR_WASH.ampX).toBeGreaterThan(FLOOR_WATER.highAmpA);
+    expect(FLOOR_WASH.ampX).toBeLessThan(0.007);
+    expect(FLOOR_WASH.ampY).toBeLessThan(FLOOR_WATER.highAmpY * 1.8);
+    expect(FLOOR_WASH.keepAway).toBeLessThan(0.12);
+    expect(FLOOR_WASH.keepContact).toBeLessThan(0.96);
+    expect(FLOOR_WASH.keepContact).toBeGreaterThan(FLOOR_WASH.keepAway);
+    expect(FLOOR_WASH.keepFar).toBeLessThan(0.25);
+    expect(FLOOR_WASH.farEnd).toBeGreaterThan(FLOOR_WASH.farStart);
+    expect(FLOOR_WASH.reachScale).toBeGreaterThan(0.55);
+    expect(FLOOR_WASH.reachScale).toBeLessThan(0.9);
+    expect(FLOOR_WASH.mirrorKeepFar).toBeLessThan(FLOOR_MELT.mirrorKeepFar);
+    expect(MODEST_WALK_RIPPLE.alpha).toBeLessThan(FLOOR_WALK_RIPPLE.alpha);
+    expect(MODEST_WALK_RIPPLE.life).toBeLessThan(FLOOR_WALK_RIPPLE.life);
+    expect(MODEST_WALK_RIPPLE.expand).toBeLessThan(FLOOR_WALK_RIPPLE.expand);
+    expect(MODEST_WALK_RIPPLE.rings).toBeLessThan(FLOOR_WALK_RIPPLE.rings);
+    expect(MODEST_WALK_RIPPLE.band[3] - MODEST_WALK_RIPPLE.band[0]).toBeLessThan(FLOOR_WALK_RIPPLE.band[3] - FLOOR_WALK_RIPPLE.band[0]);
+    expect(floorWalkRipple('current')).toBe(FLOOR_WALK_RIPPLE);
+    expect(floorWalkRipple('modest')).toBe(MODEST_WALK_RIPPLE);
+    expect(FLOOR_MELT.highSoft * 2.2).toBeLessThan(FLOOR_WATER.highBlur);
+    expect(FLOOR_MELT.highSoft * 2.2).toBeLessThan(FLOOR_WATER.highBlurV);
+    expect(FLOOR_MELT.mirrorSoft * 1.4).toBeLessThan(FLOOR_WATER.mirrorBlur);
+    expect(FLOOR_MELT.keepNear).toBeLessThan(0.3);
+    expect(FLOOR_MELT.mirrorKeepFar).toBeLessThan(0.2);
+    expect(FLOOR_MELT.fadeEnd).toBeGreaterThan(FLOOR_MELT.fadeStart);
+    expect(DUST_MODEST.opacity).toBeLessThan(0.28);
+    expect(DUST_MODEST.size).toBeLessThan(0.035);
+  });
+
+  it('keeps drift periods between 10 and 20 seconds and advances phase over time', () => {
+    expect(FLOOR_DRIFT.periodX).toBeGreaterThanOrEqual(10);
+    expect(FLOOR_DRIFT.periodX).toBeLessThanOrEqual(20);
+    expect(FLOOR_DRIFT.periodZ).toBeGreaterThanOrEqual(10);
+    expect(FLOOR_DRIFT.periodZ).toBeLessThanOrEqual(20);
+    expect(FLOOR_DRIFT.periodD).toBeGreaterThanOrEqual(10);
+    expect(FLOOR_DRIFT.periodD).toBeLessThanOrEqual(20);
+    expect(FLOOR_DRIFT.periodBreath).toBeGreaterThanOrEqual(10);
+    expect(FLOOR_DRIFT.periodBreath).toBeLessThanOrEqual(20);
+    expect(new Set([FLOOR_DRIFT.periodX, FLOOR_DRIFT.periodZ, FLOOR_DRIFT.periodD, FLOOR_DRIFT.periodBreath]).size).toBe(4);
+    expect(FLOOR_DRIFT.lattice).toBeLessThan(1);
+    expect(FLOOR_DRIFT.ampX).toBeGreaterThan(FLOOR_WATER.highAmpA);
+    expect(FLOOR_DRIFT.ampX).toBeLessThan(0.008);
+    expect(FLOOR_DRIFT.ampY).toBeGreaterThan(FLOOR_WATER.highAmpY);
+    expect(FLOOR_DRIFT.ampY).toBeLessThan(0.006);
+    expect(FLOOR_DRIFT.sheen).toBeGreaterThan(FLOOR_WATER.glintStrength);
+    expect(FLOOR_DRIFT.sheen).toBeLessThan(0.045);
+    expect(FLOOR_DRIFT.floorBreath).toBeGreaterThan(0.01);
+    expect(FLOOR_DRIFT.floorBreath).toBeLessThan(0.03);
+    const start = floorDriftPhase(0);
+    const later = floorDriftPhase(8);
+    expect(later.x).toBeGreaterThan(start.x);
+    expect(later.z).toBeGreaterThan(start.z);
+    expect(later.d).toBeGreaterThan(start.d);
+    expect(later.x).not.toBeCloseTo(later.z);
+    expect(floorDriftAttenuation(0)).toBe(FLOOR_DRIFT.nearAtten);
+    expect(floorDriftAttenuation(40)).toBeCloseTo(FLOOR_DRIFT.farAtten);
+    expect(floorDriftAttenuation(20)).toBeLessThan(floorDriftAttenuation(4));
+    expect(FLOOR_WALK_RIPPLE.rings).toBe(4);
+    expect(FLOOR_WALK_RIPPLE.spawnDistance).toBe(0.9);
+    expect(FLOOR_WALK_RIPPLE.life).toBe(1.7);
   });
 
   it('makes the ripple trial finer and smaller without changing depth values', () => {
