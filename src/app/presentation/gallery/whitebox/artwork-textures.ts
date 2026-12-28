@@ -93,12 +93,15 @@ function imageSize(image: HTMLImageElement | HTMLCanvasElement): { width: number
   return { width: image.naturalWidth || image.width, height: image.naturalHeight || image.height };
 }
 
+class UnusablePosterError extends Error {}
+
 export class ArtworkTextureManager {
   private readonly slots: Slot[] = [];
   private readonly cache = new Map<string, CacheEntry>();
   private readonly inflight = new Map<string, Promise<HTMLImageElement>>();
   private disposed = false;
   private clock = 0;
+  onLoadFailure?: (workIndex: number, kind: Work['type'], level: LodLevel, reason: 'load-error' | 'unusable-poster') => void;
   readonly loads: ArtworkLoadStats = { requests: 0, completed: 0, failed: 0, ignored: 0, lastLoadMs: null, totalLoadMs: 0 };
 
   constructor(
@@ -307,12 +310,13 @@ export class ArtworkTextureManager {
       this.loads.completed += 1;
       this.loads.lastLoadMs = elapsed;
       this.loads.totalLoadMs += elapsed;
-    }).catch(() => {
+    }).catch(error => {
       if (this.disposed || slot.disposed || generation !== slot.generation) {
         this.loads.ignored += 1;
         return;
       }
       this.loads.failed += 1;
+      this.onLoadFailure?.(slot.workIndex, work.type, level, error instanceof UnusablePosterError ? 'unusable-poster' : 'load-error');
       slot.failedLevel = level;
       slot.retryAt = this.clock + LOD_MEMORY.failBackoffMs;
       if (!slot.ready) this.applyImage(slot, fallbackImage(work, slot.ratio), slot.lod);
@@ -335,7 +339,7 @@ export class ArtworkTextureManager {
         lastError = error;
       }
     }
-    throw lastError ?? new Error(`movie poster failed: ${url}`);
+    throw lastError ?? new UnusablePosterError();
   }
 
   private loadImage(url: string): Promise<HTMLImageElement> {

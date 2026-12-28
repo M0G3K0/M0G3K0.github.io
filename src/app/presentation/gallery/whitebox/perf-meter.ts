@@ -3,6 +3,14 @@ export interface PerfSample {
   hidden: boolean;
   drawCalls: number;
   textures: number;
+  callbackMs?: number;
+}
+
+export interface FrameDiagnostics {
+  intervalCounts: Record<string, number>;
+  longIntervals: { endMs: number; gapMs: number; previousCallbackMs: number | null; callbackMs: number | null }[];
+  omittedLongIntervals: number;
+  callbackP95Ms: number | null;
 }
 
 export interface PerfSnapshot {
@@ -23,6 +31,7 @@ export interface PerfSnapshot {
   drawCalls: number | null;
   textures: number | null;
   note: string;
+  frameDiagnostics?: FrameDiagnostics;
 }
 
 const RESUME_SKIP_MS = 750;
@@ -64,8 +73,21 @@ export class PerfMeter {
   private failReason: string | null = null;
   private resolve?: (snapshot: PerfSnapshot) => void;
 
-  start(durationMs = 30000): Promise<PerfSnapshot> {
+  private diagnosticOriginMs: number | undefined;
+  private diagnostics?: FrameDiagnostics;
+  private readonly callbackTimes: number[] = [];
+  private previousCallbackMs: number | null = null;
+  get isRunning(): boolean { return this.running; }
+
+  start(durationMs = 30000, diagnosticOriginMs?: number): Promise<PerfSnapshot> {
     if (this.resolve) this.settle(true, 'restarted');
+    this.diagnosticOriginMs = diagnosticOriginMs;
+    this.diagnostics = diagnosticOriginMs !== undefined ? {
+      intervalCounts: { '<50': 0, '50–249': 0, '250–899': 0, '900–1100': 0, '>1100': 0 },
+      longIntervals: [], omittedLongIntervals: 0, callbackP95Ms: null,
+    } : undefined;
+    this.callbackTimes.length = 0;
+    this.previousCallbackMs = null;
     this.running = true;
     this.started = false;
     this.startedAt = 0;
@@ -110,6 +132,7 @@ export class PerfMeter {
       this.resumeUntil = now + RESUME_SKIP_MS;
       this.excludedResume += 1;
     }
+    this.previousCallbackMs = null;
     this.lastHidden = hidden;
     this.lastNow = now;
   }
@@ -130,6 +153,7 @@ export class PerfMeter {
       if (hidden || sample.hidden) this.excludedHidden += 1;
       else if (sample.now < this.resumeUntil) this.excludedResume += 1;
       else if (delta > 0) {
+        this.recordInterval(delta, sample);
         this.frameMs.push(delta);
         this.frameSumMs += delta;
         this.frames += 1;
@@ -142,11 +166,31 @@ export class PerfMeter {
         }
       }
     }
+    this.previousCallbackMs = sample.callbackMs ?? null;
     this.lastHidden = sample.hidden;
     this.lastNow = sample.now;
 
     if (this.foregroundMs >= this.durationMs) return this.settle(false, null);
     return null;
+  }
+
+  private recordInterval(gap: number, sample: PerfSample): void {
+    const result = this.diagnostics;
+    if (!result) return;
+    const bucket = gap < 50 ? '<50' : gap < 250 ? '50–249' : gap < 900 ? '250–899' : gap <= 1100 ? '900–1100' : '>1100';
+    result.intervalCounts[bucket]++;
+    if (sample.callbackMs !== undefined) this.callbackTimes.push(sample.callbackMs);
+    if (gap < 900) return;
+    if (result.longIntervals.length >= 64) {
+      result.omittedLongIntervals++;
+      return;
+    }
+    result.longIntervals.push({
+      endMs: Math.round(sample.now - (this.diagnosticOriginMs ?? this.startedAt)),
+      gapMs: Math.round(gap * 10) / 10,
+      previousCallbackMs: this.previousCallbackMs,
+      callbackMs: sample.callbackMs ?? null,
+    });
   }
 
   snapshot(running = this.running): PerfSnapshot {
@@ -171,6 +215,13 @@ export class PerfMeter {
       p95FrameMs: sorted.length ? percentile(sorted, 95) : null,
       drawCalls: this.frames ? this.lastDrawCalls : null,
       textures: this.frames ? this.lastTextures : null,
+      ...(this.diagnostics && { frameDiagnostics: {
+        ...this.diagnostics,
+        intervalCounts: { ...this.diagnostics.intervalCounts },
+        longIntervals: [...this.diagnostics.longIntervals],
+        callbackP95Ms: this.callbackTimes.length
+          ? percentile([...this.callbackTimes].sort((a, b) => a - b), 95) : null,
+      } }),
       note: '可視中の1秒以上の stall は除外しない。hidden と復帰直後だけ除外する。visibilitychange で rAF 停止中の hidden 区間を切る。renderer.info.memory.textures は個数。画像容量は RGBA8 mip 概算であり GPU 実測ではない。',
     };
   }

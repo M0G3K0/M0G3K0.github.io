@@ -111,7 +111,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
           }
         }
         @if (debug && !hidePanel) {
-          <div class="debug" [hidden]="clearZoomOpen()" [attr.inert]="clearZoomOpen() ? '' : null" aria-label="操作検証">
+          <div class="debug" (change)="notePerfSettingsChange()" [hidden]="clearZoomOpen()" [attr.inert]="clearZoomOpen() ? '' : null" aria-label="操作検証">
             <label>品質 <select #q [value]="quality()" (change)="setQuality(q.value)"><option value="high">High</option><option value="standard">Standard</option><option value="low">Low</option></select></label>
             <label>ゆらぎ <select #v (change)="setVariation(v.value)"><option value="1">あり</option><option value="0">なし</option></select></label><label>配置 <select #l (change)="setLayout(l.value)">@for (option of layouts; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>縁 <select #e [value]="edgeFinish()" (change)="setEdgeFinish(e.value)"><option value="glass">glass</option><option value="matte">matte</option></select></label>
@@ -133,6 +133,12 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
             <button type="button" (click)="touring() ? stopTour() : startTour()">ツアー開始・停止</button><button type="button" (click)="command('previous')">前の作品</button><button type="button" (click)="command('next')">次の作品</button><button type="button" (click)="command('release')">フォーカス解除</button><span>WASD / Q・E / ドラッグ</span>
             @if (perfResult(); as perf) {
               <div class="perf" aria-live="polite">{{ perf.failed ? '計測失敗: ' + (perf.failReason ?? 'unknown') : '正式計測' }} {{ (perf.foregroundMs / 1000).toFixed(1) }}s前景 / wall {{ (perf.wallMs / 1000).toFixed(1) }}s / 平均 {{ perf.meanFps?.toFixed(1) ?? '—' }} FPS / 中央 {{ perf.medianFps?.toFixed(1) ?? '—' }} FPS / p95 {{ perf.p95FrameMs?.toFixed(1) ?? '—' }} ms / stall {{ perf.stallFrames }} / draws {{ perf.drawCalls ?? '—' }} / textures {{ perf.textures ?? '—' }}（個数） / 除外 hidden {{ perf.excludedHidden }} resume {{ perf.excludedResume }}。画像容量は概算。</div>
+              @if (perf.frameDiagnostics) {
+                <details>
+                  <summary>{{ perfNeedsReview() ? '比較は要確認 · 診断ログ（JSON）' : '診断ログ（JSON）' }}</summary>
+                  <textarea readonly rows="5" aria-label="診断ログ JSON" [value]="perfJson()"></textarea>
+                </details>
+              }
             }
           </div>
         }
@@ -195,7 +201,8 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .zoom-clear .zoom-keys button { margin:0; padding:6px 4px; background:transparent; border:0; color:#f4f7f8; }
     .hud.zoom-open { opacity:0 !important; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
-    .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
+    .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; max-height:calc(100% - 63px); overflow:auto; }
+    .debug textarea { display:block; width:100%; box-sizing:border-box; font:inherit; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
     @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .map-clear canvas { width:68px; height:68px; } .map-legend { gap:5px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .hud.focused .work-info { bottom:112px; max-width:70%; } .hud.focused .row .tour,.hud.touring .row .tour { flex-basis:100%; } .profile { right:16px; top:80px; } }
     @media (max-width:340px) {
       .map-clear { top:calc(12px + env(safe-area-inset-top,0px)); }
@@ -293,6 +300,8 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly lodTrials = LOD_TRIALS;
   readonly measuring = signal(false);
   readonly perfResult = signal<PerfSnapshot | null>(null);
+  readonly perfJson = signal('');
+  readonly perfNeedsReview = signal(false);
   readonly waterTrials = [
     { key: 'current', label: '現行' },
     { key: 'ripple', label: '試作: さざ波' },
@@ -365,7 +374,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
         settled: () => engine.isFocusSettled(),
         lod: () => engine.getLodSnapshot(),
         setLod: (trial: LodTrial) => engine.setLodTrial(trial),
-        measure: (durationMs = 30000) => engine.startPerfMeasure(durationMs),
+        measure: (durationMs = 30000) => engine.startPerfMeasure(durationMs, () => this.hudTrial()),
         perf: () => engine.getPerfSnapshot(),
       };
     }
@@ -494,10 +503,13 @@ export class Whitebox implements AfterViewInit, OnDestroy {
       this.engine?.setLodTrial(value);
     }
   }
+  notePerfSettingsChange(): void { this.engine?.notePerfSettingsChange(); }
   startMeasure(): void {
     if (!this.engine || this.measuring()) return;
     this.measuring.set(true);
-    this.engine.startPerfMeasure(30000).then(result => {
+    this.engine.startPerfMeasure(30000, () => this.hudTrial()).then(result => {
+      this.perfNeedsReview.set(result.diagnostics?.comparison === 'review');
+      this.perfJson.set(JSON.stringify(result, null, 2));
       this.perfResult.set(result);
       this.measuring.set(false);
     }).catch(() => {

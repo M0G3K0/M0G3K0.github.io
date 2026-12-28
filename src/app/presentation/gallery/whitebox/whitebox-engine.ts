@@ -65,6 +65,11 @@ export class WhiteboxEngine {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly artworkTextures: ArtworkTextureManager;
+  private readonly debug: boolean;
+  private perfEvent?: (type: string, value?: boolean | string) => void;
+  private readonly imageFailures = new Map<string, number>();
+  private readonly onFocus = () => this.perfEvent?.('focus', true);
+  private readonly onBlur = () => this.perfEvent?.('focus', false);
   private readonly perfMeter = new PerfMeter();
   private lastPerf: PerfSnapshot | null = null;
   private mapCanvas?: HTMLCanvasElement;
@@ -79,6 +84,7 @@ export class WhiteboxEngine {
   private elapsed = 0;
   private frames = 0;
   private readonly onVisibility = () => {
+    this.perfEvent?.('visibility', document.visibilityState);
     this.perfMeter.noteVisibility(document.hidden, performance.now());
   };
 
@@ -91,7 +97,7 @@ export class WhiteboxEngine {
     this.glassEdgeMaterial.envMap = this.mistPmrem.texture;
     pmrem.dispose();
     const params = new URLSearchParams(window.location.search);
-    const debug = params.get('debug') === '1';
+    const debug = this.debug = params.get('debug') === '1';
     const requested = debug ? params.get('edges') : null;
     if (requested === 'matte' || requested === 'glass') this.edgeFinish = requested;
     this.spaceTrial = parseSpaceTrial(debug, params.get('space'));
@@ -107,6 +113,14 @@ export class WhiteboxEngine {
     this.backTrial = parseBackTrial(debug, this.uiState, params.get('back'));
     this.tourEnd = parseTourEndTrial(debug, this.uiState, params.get('tourEnd'));
     this.artworkTextures = new ArtworkTextureManager(WORKS, this.lodTrial, document.baseURI);
+    if (debug) {
+      this.artworkTextures.onLoadFailure = (index, kind, lod, reason) => {
+        const id = `${index + 1}:${kind}:${lod}:${reason}`;
+        this.imageFailures.set(id, (this.imageFailures.get(id) ?? 0) + 1);
+      };
+      window.addEventListener('focus', this.onFocus);
+      window.addEventListener('blur', this.onBlur);
+    }
     const seed = debug ? params.get('order') : null;
     this.orderSeed = seed !== null && seed !== '' && Number.isFinite(Number(seed)) ? Number(seed) : null;
     this.camera.position.set(0, 1.65, 5);
@@ -240,6 +254,7 @@ export class WhiteboxEngine {
   }
 
   setPaused(paused: boolean): void {
+    if (this.paused !== paused) this.perfEvent?.('pause', paused);
     this.paused = paused;
     if (paused) { this.stopTour(); this.input.clear(); }
   }
@@ -338,8 +353,76 @@ export class WhiteboxEngine {
   setBackTrial(trial: BackTrial): void { this.backTrial = this.uiState === 'clear' ? trial : 'pull'; }
   setTourEnd(trial: TourEndTrial): void { this.tourEnd = this.uiState === 'clear' ? trial : 'last'; }
   getLodSnapshot(): ArtworkLodSnapshot { return this.artworkTextures.snapshot(this.activeBoards, this.selected); }
-  startPerfMeasure(durationMs = 30000): Promise<PerfSnapshot> {
-    return this.perfMeter.start(durationMs).then(result => { this.lastPerf = result; return result; });
+  notePerfSettingsChange(): void { this.perfEvent?.('settings-control-changed'); }
+
+  private perfConditions(hud: string) {
+    const canvas = this.renderer.domElement;
+    return {
+      viewport: [window.innerWidth, window.innerHeight],
+      canvasCss: [canvas.clientWidth, canvas.clientHeight],
+      drawingBuffer: [canvas.width, canvas.height],
+      deviceDpr: window.devicePixelRatio,
+      renderDpr: this.renderer.getPixelRatio(),
+      visibility: document.visibilityState,
+      focused: document.hasFocus(),
+      paused: this.paused,
+      touring: this.navigation.isTouring(),
+      selected: this.selected + 1,
+      settings: {
+        quality: this.getWaterMotionSnapshot().quality, layout: this.layout, space: this.spaceTrial,
+        edges: this.edgeFinish, water: this.waterTrial, waterLook: this.waterLook,
+        waterMotion: this.waterMotion, dust: this.dustTrial, walkRipple: this.walkRippleTrial,
+        move: this.moveTrial, lod: this.lodTrial, hud, uiState: this.uiState,
+        back: this.backTrial, tourEnd: this.tourEnd, works: this.activeBoards.length,
+        variation: this.variation, orderSeed: this.orderSeed,
+      },
+    };
+  }
+
+  startPerfMeasure(durationMs = 30000, hud = () => 'unknown'): Promise<PerfSnapshot & {
+    diagnostics?: { comparison: string };
+  }> {
+    if (!this.debug) return this.perfMeter.start(durationMs);
+    this.cancelPerfMeasure('restarted');
+    const start = this.perfConditions(hud());
+    const gl = this.renderer.getContext();
+    const extension = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = extension ? String(gl.getParameter(extension.UNMASKED_RENDERER_WEBGL)) : '';
+    const rendererClass = /swiftshader|llvmpipe|softpipe|software|warp|lavapipe|basic render/i.test(renderer)
+      ? 'software' : /intel|nvidia|amd|radeon|apple|adreno|mali|powervr/i.test(renderer)
+        ? 'hardware-likely' : 'unknown';
+    const started = performance.now();
+    const events: { atMs: number; type: string; value?: boolean | string }[] = [];
+    const reasons = new Set<string>();
+    let omittedEvents = 0;
+    if (start.visibility !== 'visible' || !start.focused) reasons.add('started-outside-focused-visible-window');
+    if (start.paused) reasons.add('started-paused');
+    const note = (type: string, value?: boolean | string) => {
+      reasons.add(type);
+      if (events.length < 64) events.push({ atMs: Math.round(performance.now() - started), type, value });
+      else omittedEvents++;
+    };
+    const failuresBefore = new Map(this.imageFailures);
+    this.perfEvent = note;
+    return this.perfMeter.start(durationMs, started).then(result => {
+      if (this.perfEvent === note) this.perfEvent = undefined;
+      const end = this.perfConditions(hud());
+      if (JSON.stringify(start.settings) !== JSON.stringify(end.settings)) reasons.add('settings-changed');
+      if (start.focused !== end.focused || start.visibility !== end.visibility) reasons.add('window-state-changed');
+      if (result.excludedHidden || result.excludedResume) reasons.add('visibility-exclusions');
+      if (result.failed) reasons.add('measurement-failed');
+      if ((result.frameDiagnostics?.intervalCounts['900–1100'] ?? 0) >= 2) reasons.add('repeated-near-one-second-gaps');
+      const imageFailures = [...this.imageFailures].map(([id, total]) => ({
+        id, before: failuresBefore.get(id) ?? 0, during: total - (failuresBefore.get(id) ?? 0),
+      }));
+      if (imageFailures.length) reasons.add('image-load-failures');
+      const report = { ...result, diagnostics: {
+        version: 1, start, end, rendererClass, events, omittedEvents, imageFailures,
+        comparison: reasons.size ? 'review' : 'recorded', reasons: [...reasons],
+      } };
+      this.lastPerf = report;
+      return report;
+    });
   }
   cancelPerfMeasure(reason = 'cancelled'): void {
     const result = this.perfMeter.cancel(reason);
@@ -466,6 +549,7 @@ export class WhiteboxEngine {
   private resize(): void {
     const { clientWidth, clientHeight } = this.container;
     if (!clientWidth || !clientHeight) return;
+    this.perfEvent?.('resize', `${clientWidth}x${clientHeight}`);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(clientWidth, clientHeight, false);
     this.camera.aspect = clientWidth / clientHeight;
@@ -475,6 +559,7 @@ export class WhiteboxEngine {
   }
 
   private render(time: number): void {
+    const callbackStart = this.perfMeter.isRunning ? performance.now() : null;
     const delta = this.previousTime ? (time - this.previousTime) / 1000 : 0;
     this.previousTime = time;
     if (!this.paused) {
@@ -508,6 +593,7 @@ export class WhiteboxEngine {
     const measured = this.perfMeter.sample({
       now: time,
       hidden: document.hidden,
+      callbackMs: callbackStart === null ? undefined : Math.round((performance.now() - callbackStart) * 10) / 10,
       drawCalls: this.renderer.info.render.calls,
       textures: this.renderer.info.memory.textures,
     });
@@ -624,6 +710,8 @@ export class WhiteboxEngine {
   dispose(): void {
     this.renderer.setAnimationLoop(null);
     document.removeEventListener('visibilitychange', this.onVisibility);
+    window.removeEventListener('focus', this.onFocus);
+    window.removeEventListener('blur', this.onBlur);
     this.cancelPerfMeasure('disposed');
     this.observer.disconnect();
     this.input.dispose();
