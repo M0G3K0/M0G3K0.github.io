@@ -226,6 +226,7 @@ export class WhiteboxEngine {
   }
   setWaterTrial(trial: WaterTrial): void { this.waterTrial = trial; this.environment.setWaterTrial(trial); }
   getWaterTrial(): WaterTrial { return this.waterTrial; }
+  getRippleSnapshot(): ReturnType<Environment['getRippleSnapshot']> { return this.environment.getRippleSnapshot(); }
 
   setVariation(value: number): void { this.variation = value; this.rebuildLayout(); }
 

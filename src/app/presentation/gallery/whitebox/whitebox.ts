@@ -141,6 +141,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     { key: 'current', label: '現行' },
     { key: 'ripple', label: '試作: さざ波' },
     { key: 'depth', label: '試作: 奥行き' },
+    { key: 'floor', label: '試作: 細波と床' },
   ];
   readonly spaceTrials = [
     { key: 'current', label: '現行' },
@@ -165,6 +166,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
       (window as Window & { __galleryDebug?: unknown }).__galleryDebug = {
         focus: (index: number) => engine.focusWork(index),
         snapshot: () => engine.getLayoutSnapshot(),
+        ripple: () => engine.getRippleSnapshot(),
       };
     }
     this.engine.setMap(this.map!.nativeElement);
@@ -202,7 +204,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     }
   }
   setWaterTrial(value: string): void {
-    if (value === 'current' || value === 'ripple' || value === 'depth') {
+    if (value === 'current' || value === 'ripple' || value === 'depth' || value === 'floor') {
       this.waterTrial.set(value);
       this.engine?.setWaterTrial(value);
     }

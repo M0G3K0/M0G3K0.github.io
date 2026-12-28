@@ -1,4 +1,4 @@
-export type WaterTrial = 'current' | 'ripple' | 'depth';
+export type WaterTrial = 'current' | 'ripple' | 'depth' | 'floor';
 
 /** 現行の波。比較の基準値で、製品既定のまま残す。 */
 export const CURRENT_WATER = {
@@ -47,7 +47,11 @@ export const DEPTH_WATER = {
   highMixNear: 0.42,
   highMixFar: 0.08,
   fadeDistance: 28,
+  fadeStartHigh: 0.12,
+  fadeStartMirror: 0.08,
+  fadeStartFloor: 0.18,
   floorNear: [0.84, 0.9, 0.95] as const,
+  floorFar: [0.95, 0.98, 1.0] as const,
   mirrorOpacityNear: 0.22,
   mirrorOpacityFar: 0.04,
   shadowOpacity: 0.32,
@@ -55,22 +59,133 @@ export const DEPTH_WATER = {
   glintStrength: 0.008,
 } as const;
 
+/**
+ * 試作: 細波と床。さざ波の細かさを土台に、淡い青灰の床、距離で霧へ消える反射、柔らかい影を足す。
+ * 採用値ではない。
+ */
+export const FLOOR_WATER = {
+  highFreqA: 540,
+  highFreqB: 930,
+  highFreqY: 610,
+  highAmpA: 0.00085,
+  highAmpB: 0.00032,
+  highAmpY: 0.0042,
+  highBlur: 0.0048,
+  highBlurV: 0.034,
+  highMixNear: 0.30,
+  highMixFar: 0.028,
+  fadeDistance: 26,
+  fadeStartHigh: 0.06,
+  fadeStartMirror: 0.05,
+  fadeStartFloor: 0.12,
+  floorNear: [0.66, 0.73, 0.78] as const,
+  floorFar: [0.93, 0.95, 0.96] as const,
+  mirrorOpacityNear: 0.16,
+  mirrorOpacityFar: 0.028,
+  shadowOpacity: 0.48,
+  shadowScaleY: 0.66,
+  glintFreq: 0.78,
+  glintStrength: 0.024,
+  mirrorFreqA: 430,
+  mirrorFreqB: 790,
+  mirrorFreqY: 520,
+  mirrorAmpA: 0.006,
+  mirrorAmpB: 0.0018,
+  mirrorAmpY: 0.0044,
+  mirrorBlur: 0.02,
+  reflectionChroma: 0.58,
+} as const;
+
+/** 製品既定の歩行波紋。通常視角ではほぼ見えない現行値。 */
+export const CURRENT_WALK_RIPPLE = {
+  spawnDistance: 0.8,
+  ahead: 2,
+  life: 2,
+  startScale: 0.2,
+  expand: 1.1,
+  alpha: 0.07,
+  rings: 1,
+} as const;
+
+/** 歩行速度。波紋の先端が、歩いているあいだに見える床へ届くかの計算に使う。 */
+export const WALK_SPEED = 2.8;
+
+/**
+ * 試作の歩行波紋。足元近くから出し、通常視角で見える床まで広げる。
+ * 入口高 1.65m、PC 垂直半画角 27°、既定俯角約 3.7° では、見える床はおよそ 2.8m 先から。
+ * 速度 2.8m/s では、拡大が遅いと先端がカメラに追い越され、視野の外に残る。
+ */
+export const FLOOR_WALK_RIPPLE = {
+  spawnDistance: 0.55,
+  ahead: 0.55,
+  life: 1.7,
+  startScale: 0.32,
+  expand: 6.6,
+  alpha: 0.40,
+  fadeIn: 0.12,
+  rings: 4,
+  color: [0.18, 0.28, 0.34] as const,
+} as const;
+
 export function parseWaterTrial(debug: boolean, value: string | null): WaterTrial {
   if (!debug) return 'current';
-  if (value === 'ripple' || value === 'depth') return value;
+  if (value === 'ripple' || value === 'depth' || value === 'floor') return value;
   return 'current';
 }
 
+export function usesFineWaves(trial: WaterTrial): boolean {
+  return trial === 'ripple' || trial === 'floor';
+}
+
+export function usesFloorDepth(trial: WaterTrial): boolean {
+  return trial === 'depth' || trial === 'floor';
+}
+
+export function fadeAmount(distance: number, fadeDistance: number, start: number): number {
+  const t = Math.min(1, Math.max(0, distance / fadeDistance));
+  if (t <= start) return 0;
+  if (t >= 1) return 1;
+  const u = (t - start) / (1 - start);
+  return u * u * (3 - 2 * u);
+}
+
+function depthSpec(trial: WaterTrial) {
+  return trial === 'floor' ? FLOOR_WATER : DEPTH_WATER;
+}
+
 export function reflectionMix(trial: WaterTrial, distance: number): number {
-  if (trial !== 'depth') return CURRENT_WATER.highMix;
-  const t = Math.min(1, Math.max(0, distance / DEPTH_WATER.fadeDistance));
-  const fade = t * t * (3 - 2 * t);
-  return DEPTH_WATER.highMixNear + (DEPTH_WATER.highMixFar - DEPTH_WATER.highMixNear) * fade;
+  if (!usesFloorDepth(trial)) return CURRENT_WATER.highMix;
+  const spec = depthSpec(trial);
+  const fade = fadeAmount(distance, spec.fadeDistance, spec.fadeStartHigh);
+  return spec.highMixNear + (spec.highMixFar - spec.highMixNear) * fade;
 }
 
 export function mirrorOpacity(trial: WaterTrial, distance: number): number {
-  if (trial !== 'depth') return CURRENT_WATER.mirrorOpacity;
-  const t = Math.min(1, Math.max(0, distance / DEPTH_WATER.fadeDistance));
-  const fade = t * t * (3 - 2 * t);
-  return DEPTH_WATER.mirrorOpacityNear + (DEPTH_WATER.mirrorOpacityFar - DEPTH_WATER.mirrorOpacityNear) * fade;
+  if (!usesFloorDepth(trial)) return CURRENT_WATER.mirrorOpacity;
+  const spec = depthSpec(trial);
+  const fade = fadeAmount(distance, spec.fadeDistance, spec.fadeStartMirror);
+  return spec.mirrorOpacityNear + (spec.mirrorOpacityFar - spec.mirrorOpacityNear) * fade;
+}
+
+export function floorTint(trial: WaterTrial, distance: number): readonly [number, number, number] {
+  if (!usesFloorDepth(trial)) return [0.92, 0.96, 0.98];
+  const spec = depthSpec(trial);
+  const fade = fadeAmount(distance, spec.fadeDistance, spec.fadeStartFloor);
+  return [
+    spec.floorNear[0] + (spec.floorFar[0] - spec.floorNear[0]) * fade,
+    spec.floorNear[1] + (spec.floorFar[1] - spec.floorNear[1]) * fade,
+    spec.floorNear[2] + (spec.floorFar[2] - spec.floorNear[2]) * fade,
+  ];
+}
+
+export function walkRippleRadius(trial: WaterTrial, age: number): number {
+  const spec = trial === 'floor' ? FLOOR_WALK_RIPPLE : CURRENT_WALK_RIPPLE;
+  const clamped = Math.min(spec.life, Math.max(0, age));
+  return spec.startScale + clamped * spec.expand;
+}
+
+/** 歩行中のカメラから見た、波紋の先端までの距離。停止中は speed に 0 を渡す。 */
+export function walkRippleLead(trial: WaterTrial, age: number, speed = WALK_SPEED): number {
+  const spec = trial === 'floor' ? FLOOR_WALK_RIPPLE : CURRENT_WALK_RIPPLE;
+  return spec.ahead - speed * Math.max(0, age) + walkRippleRadius(trial, age);
 }
