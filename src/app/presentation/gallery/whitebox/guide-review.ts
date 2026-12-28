@@ -45,7 +45,7 @@ export class GuideReview {
     this.label.className = 'guide-review-note';
     this.label.textContent = 'ドラッグで見回す · 作品を押して鑑賞';
     Object.assign(this.label.style, {
-      position: 'absolute', zIndex: '1', pointerEvents: 'none', color: '#1d3039',
+      position: 'absolute', zIndex: '1', pointerEvents: 'none', transition: 'none', color: '#1d3039',
       font: '11px sans-serif', textAlign: 'right', lineHeight: '1.4', maxWidth: '132px',
       background: 'rgba(245,249,250,.88)', padding: '4px 6px', borderRadius: '4px',
     });
@@ -160,14 +160,13 @@ export class GuideReview {
       this.label.style.right = `${width - slot.left - slot.width}px`;
       this.label.hidden = false;
       const labelHeight = this.label.offsetHeight;
-      const clear = [slot.top + slot.height, slot.top - labelHeight - 4].some(top => {
-        this.label.style.top = `${top}px`;
-        const rect = this.label.getBoundingClientRect();
-        return top >= 12 && top + labelHeight <= height - 12 && !obstacles.some(b =>
-          rect.left - origin.left < b.left + b.width && rect.right - origin.left > b.left
-          && rect.top - origin.top < b.top + b.height && rect.bottom - origin.top > b.top);
-      });
-      this.label.hidden = !clear;
+      const left = slot.left + slot.width - this.label.offsetWidth;
+      const right = slot.left + slot.width;
+      const top = [slot.top + slot.height, slot.top - labelHeight - 4].find(y =>
+        y >= 12 && y + labelHeight <= height - 12 && !obstacles.some(b =>
+          left < b.left + b.width && right > b.left && y < b.top + b.height && y + labelHeight > b.top));
+      this.label.hidden = top === undefined;
+      if (top !== undefined) this.label.style.top = `${top}px`;
     }
   }
 
