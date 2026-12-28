@@ -53,7 +53,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
                     <span class="hud-label">▶ PLAY</span>
                   </button>
                 }
-                <button type="button" class="zoom-access" (click)="openZoom()" aria-label="Enlarge image">ZOOM</button>
+                <button type="button" class="zoom-access" (click)="openZoom($event)" aria-label="Enlarge image">ZOOM</button>
               }
               @if (uiState() === 'clear' || !position()) {
                 <button type="button" class="pill tour" (click)="touring() ? stopTour() : startTour()"><span class="hud-label">{{ touring() ? '■ STOP' : position() ? '▶ TOUR FROM HERE' : '▶ TOUR' }}</span></button>
@@ -183,7 +183,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .zoom-keys { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
     .zoom-keys:focus-within { position:static; width:auto; height:auto; overflow:visible; clip-path:none; display:flex; justify-content:center; gap:12px; padding:0 0 16px; }
     .zoom-clear .zoom-keys button { margin:0; padding:6px 4px; background:transparent; border:0; color:#f4f7f8; }
-    .hud.zoom-open { opacity:0 !important; visibility:hidden; }
+    .hud.zoom-open { opacity:0 !important; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
     .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
     @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .map-clear canvas { width:68px; height:68px; } .map-legend { gap:5px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .hud.focused .work-info { bottom:112px; max-width:70%; } .hud.focused .row .tour { flex-basis:100%; } .profile { right:16px; top:80px; } }
@@ -425,7 +425,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.videoTrial.set(parseVideoTrial(this.debug, value));
     this.syncVideoUi();
   }
-  openZoom(): void {
+  openZoom(event?: Event): void {
     if (this.uiState() === 'clear' && (this.zoomUrl() || !this.engine?.isFocusSettled())) return;
     if (this.videoTrial() !== 'current' && this.kind() === 'movie') {
       this.openVideoMock();
@@ -433,7 +433,8 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     }
     const url = this.engine?.getFocusedImage(this.position());
     if (url) {
-      this.zoomOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+      const opener = event?.currentTarget ?? document.activeElement;
+      this.zoomOpener = opener instanceof HTMLElement ? opener : undefined;
       this.engine?.setPaused(true);
       this.zoomScale.set(1); this.zoomX.set(0); this.zoomY.set(0); this.zoomGrabbing.set(false); this.zoomUrl.set(url);
       if (this.uiState() === 'clear') {
@@ -530,9 +531,11 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     if (this.uiState() === 'clear') {
       const canvas = this.container.nativeElement.querySelector<HTMLElement>(':scope > canvas');
       if (canvas) canvas.inert = false;
-      afterNextRender(() => {
-        const usable = opener && opener !== document.body && opener !== document.documentElement && opener.isConnected;
-        (usable ? opener : canvas)?.focus({ preventScroll: true });
+      afterNextRender({
+        write: () => {
+          const usable = opener && opener !== document.body && opener !== document.documentElement && opener.isConnected;
+          (usable ? opener : canvas)?.focus({ preventScroll: true });
+        },
       }, { injector: this.injector });
     }
   }
