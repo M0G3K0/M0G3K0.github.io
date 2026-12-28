@@ -13,9 +13,11 @@ import {
 
 describe('artwork lod', () => {
   it('keeps the product default when debug is off', () => {
-    expect(parseLodTrial(false, 'adaptive')).toBe('baseline');
-    expect(parseLodTrial(false, '512')).toBe('baseline');
-    expect(parseLodTrial(true, null)).toBe('baseline');
+    expect(parseLodTrial(false, 'adaptive')).toBe('adaptive');
+    expect(parseLodTrial(false, '512')).toBe('adaptive');
+    expect(parseLodTrial(false, 'baseline')).toBe('adaptive');
+    expect(parseLodTrial(true, null)).toBe('adaptive');
+    expect(parseLodTrial(true, 'baseline')).toBe('baseline');
     expect(parseLodTrial(true, 'adaptive')).toBe('adaptive');
     expect(parseLodTrial(true, '1024')).toBe('1024');
   });

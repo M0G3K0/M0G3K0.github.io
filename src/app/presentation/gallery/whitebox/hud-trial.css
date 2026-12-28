@@ -1,4 +1,4 @@
-/* debug 試作だけ。製品既定の .pill 見た目は whitebox 側のまま残す。 */
+/* 角括弧は製品プレビュー既定。細枠は debug 比較用。現行の .pill 見た目は whitebox 側に残す。 */
 .hud.hud-trial-frame.idle:not(:focus-within):not(.open),
 .hud.hud-trial-bracket.idle:not(:focus-within):not(.open) {
   opacity: 0.9;

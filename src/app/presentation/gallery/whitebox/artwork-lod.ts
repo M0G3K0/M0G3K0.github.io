@@ -1,7 +1,7 @@
 import type { Work } from '../../../domain/works/works';
 import { LOD_MANIFEST } from './lod-manifest';
 
-/** 比較用。製品既定は baseline。採用値ではない。 */
+/** 比較用。製品プレビュー既定は adaptive。固定解像度は debug 比較に残す。 */
 export type LodTrial = 'baseline' | 'adaptive' | '512' | '1024' | 'original';
 export type LodLevel = 512 | 1024 | 'original';
 
@@ -39,9 +39,9 @@ const MANIFEST_BY_IMAGE = new Map<string, LodManifestWork>(
 );
 
 export function parseLodTrial(debug: boolean, value: string | null): LodTrial {
-  if (!debug) return 'baseline';
-  if (value === 'adaptive' || value === '512' || value === '1024' || value === 'original') return value;
-  return 'baseline';
+  if (!debug) return 'adaptive';
+  if (value === 'baseline' || value === 'adaptive' || value === '512' || value === '1024' || value === 'original') return value;
+  return 'adaptive';
 }
 
 export function lodRank(level: LodLevel): number {

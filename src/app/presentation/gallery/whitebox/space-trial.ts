@@ -8,9 +8,9 @@ export type SpaceTrial = 'current' | 'camera' | 'field' | 'mist' | 'arc' | 'focu
 export const MIST_TRIAL = { near: 20, far: 35.5 } as const;
 
 export function parseSpaceTrial(debug: boolean, value: string | null): SpaceTrial {
-  if (!debug) return 'current';
-  if (value === 'camera' || value === 'field' || value === 'mist' || value === 'arc' || value === 'focus' || value === 'arcfocus') return value;
-  return 'current';
+  if (!debug) return 'arcfocus';
+  if (value === 'current' || value === 'camera' || value === 'field' || value === 'mist' || value === 'arc' || value === 'focus' || value === 'arcfocus') return value;
+  return 'arcfocus';
 }
 
 export function fogRemainExp2(distance: number, density = LOOP.fogDensity): number {

@@ -19,11 +19,12 @@ import {
 } from './water-trial';
 
 describe('water trial', () => {
-  it('keeps the product default when debug is off', () => {
-    expect(parseWaterTrial(false, 'ripple')).toBe('current');
-    expect(parseWaterTrial(false, 'depth')).toBe('current');
-    expect(parseWaterTrial(false, 'floor')).toBe('current');
-    expect(parseWaterTrial(true, null)).toBe('current');
+  it('uses floor water on the product preview and keeps comparison trials in debug', () => {
+    expect(parseWaterTrial(false, 'ripple')).toBe('floor');
+    expect(parseWaterTrial(false, 'depth')).toBe('floor');
+    expect(parseWaterTrial(false, 'current')).toBe('floor');
+    expect(parseWaterTrial(true, null)).toBe('floor');
+    expect(parseWaterTrial(true, 'current')).toBe('current');
     expect(parseWaterTrial(true, 'ripple')).toBe('ripple');
     expect(parseWaterTrial(true, 'depth')).toBe('depth');
     expect(parseWaterTrial(true, 'floor')).toBe('floor');

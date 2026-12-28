@@ -47,10 +47,11 @@ function separated(placements: { x: number; z: number }[], sizes: { width: numbe
 
 describe('space trials', () => {
   it('keeps product defaults when debug is off', () => {
-    expect(parseSpaceTrial(false, 'field')).toBe('current');
+    expect(parseSpaceTrial(false, 'field')).toBe('arcfocus');
     expect(parseSpaceTrial(true, 'field')).toBe('field');
-    expect(parseSpaceTrial(true, 'nope')).toBe('current');
-    expect(parseSpaceTrial(false, 'arc')).toBe('current');
+    expect(parseSpaceTrial(true, 'nope')).toBe('arcfocus');
+    expect(parseSpaceTrial(false, 'arc')).toBe('arcfocus');
+    expect(parseSpaceTrial(true, 'current')).toBe('current');
     expect(parseSpaceTrial(true, 'arcfocus')).toBe('arcfocus');
   });
 

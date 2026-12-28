@@ -37,7 +37,7 @@ export class WhiteboxEngine {
   private layout: LayoutName | 'winding' = 'winding';
   private spaceTrial: SpaceTrial = 'current';
   private waterTrial: WaterTrial = 'current';
-  private lodTrial: LodTrial = 'baseline';
+  private lodTrial: LodTrial = 'adaptive';
   private debugCount = 13;
   private orderSeed: number | null = null;
   private focusFade: number[] = [];
