@@ -143,10 +143,10 @@ export class WhiteboxEngine {
     this.renderer.setAnimationLoop((time) => this.render(time));
     const guideDelay = guideReviewDelay(params);
     if (guideDelay !== null) {
-      void import('./guide-review').then(({ GuideReview }) => {
+      void Promise.all([import('./guide-review'), import('./guide-review-motion')]).then(([{ GuideReview }, { guideReviewOptions }]) => {
         if (this.disposed) return;
         this.renderer.localClippingEnabled = true;
-        this.guideReview = new GuideReview(this.scene, this.camera, this.container, guideDelay);
+        this.guideReview = new GuideReview(this.scene, this.camera, this.container, guideDelay, guideReviewOptions(params));
       }).catch(error => console.warn('Guide review could not start', error));
     }
   }

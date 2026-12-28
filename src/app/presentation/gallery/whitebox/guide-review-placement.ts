@@ -36,7 +36,7 @@ export function guideSlot(
     && !obstacles.some(obstacle => overlaps(rect, obstacle, 4)));
 }
 
-function overlaps(a: ScreenRect, b: ScreenRect, padding: number): boolean {
+export function overlaps(a: ScreenRect, b: ScreenRect, padding: number): boolean {
   return a.left < b.left + b.width + padding && a.left + a.width + padding > b.left
     && a.top < b.top + b.height + padding && a.top + a.height + padding > b.top;
 }

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { boardDimensions } from './board-dimensions';
-import { guideSlot, type GuidePhase, type PeekDelay } from './guide-review-placement';
+import { guideSlot, overlaps, type GuidePhase, type PeekDelay } from './guide-review-placement';
+import { coveredOverlap, guidePathFraction, makeGuidePath, type GuidePath, type guideReviewOptions } from './guide-review-motion';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
 
 interface GuideFrame {
@@ -33,6 +34,9 @@ export class GuideReview {
   private peekUntil = 0;
   private phase?: GuidePhase;
   private phaseTime = 0;
+  private path?: GuidePath;
+  private readonly bounds = new THREE.Box3();
+  private viewport = '';
   private readonly label: HTMLDivElement;
 
   constructor(
@@ -40,6 +44,7 @@ export class GuideReview {
     private readonly camera: THREE.PerspectiveCamera,
     private readonly container: HTMLElement,
     private readonly delay: PeekDelay,
+    private readonly options: ReturnType<typeof guideReviewOptions>,
   ) {
     this.label = document.createElement('div');
     this.label.className = 'guide-review-note';
@@ -59,12 +64,33 @@ export class GuideReview {
     void new GLTFLoader().loadAsync('img/guide-review-red-panda.glb').then(gltf => {
       if (this.disposed) { disposeModel(gltf.scene); return; }
       this.model = gltf.scene;
+      if (this.options.world) {
+        // Use the baked color at its original strength. The gallery fog still applies.
+        const replaced = new Map<THREE.Material, THREE.MeshBasicMaterial>();
+        this.model.traverse(node => {
+          if (!(node instanceof THREE.Mesh)) return;
+          const convert = (original: THREE.MeshStandardMaterial) => {
+            let material = replaced.get(original);
+            if (!material) {
+              material = new THREE.MeshBasicMaterial({
+                map: original.map, color: original.color, side: original.side,
+                alphaTest: original.alphaTest, fog: true,
+              });
+              replaced.set(original, material);
+            }
+            return material;
+          };
+          node.material = Array.isArray(node.material) ? node.material.map(convert) : convert(node.material);
+        });
+        for (const original of replaced.keys()) original.dispose();
+      }
       const bounds = new THREE.Box3().setFromObject(this.model);
       const center = bounds.getCenter(new THREE.Vector3());
       const scale = 1 / Math.max(...bounds.getSize(new THREE.Vector3()).toArray());
       this.model.position.sub(center).multiplyScalar(scale);
       this.model.scale.multiplyScalar(scale);
       this.root.add(this.model);
+      this.bounds.setFromObject(this.root);
       this.mixer = new THREE.AnimationMixer(this.model);
       const wave = THREE.AnimationClip.findByName(gltf.animations, 'wave');
       if (wave) this.wave = this.mixer.clipAction(wave).setLoop(THREE.LoopOnce, 1);
@@ -100,20 +126,44 @@ export class GuideReview {
     const phase = this.desiredPhase(frame);
     if (!phase) { this.hide(); return; }
     const { clientWidth: width, clientHeight: height } = this.container;
+    const viewport = `${width}x${height}`;
+    if (this.viewport !== viewport) this.hide();
+    this.viewport = viewport;
     this.camera.updateMatrixWorld();
     const artwork = frame.artwork ? this.boardRect(frame.artwork, width, height) : undefined;
+    const worldMotion = this.options.world && phase !== 'entrance';
     const obstacles = frame.boards.flatMap(board => {
+      if (worldMotion && phase === 'peek' && board === frame.artwork) return [];
+      if (worldMotion && board.userData['fadeOpacity'] < 0.08) return [];
+
       const rect = this.boardRect(board, width, height);
       return rect ? [rect] : [];
     });
+    const artworkCount = obstacles.length;
     const origin = this.container.getBoundingClientRect();
     for (const el of this.container.querySelectorAll<HTMLElement>(HUD_OBSTACLES)) {
       if (el.hidden || el.getClientRects().length === 0) continue;
       const rect = el.getBoundingClientRect();
       obstacles.push({ left: rect.left - origin.left, top: rect.top - origin.top, width: rect.width, height: rect.height });
     }
-    const slot = guideSlot(phase, { width, height }, obstacles, artwork);
-    if (!slot) { this.hide(); return; }
+    const slot = guideSlot(phase === 'peek' && worldMotion ? 'follow' : phase, { width, height }, obstacles, artwork);
+    if (worldMotion) {
+      if (phase === 'peek' && (!frame.artwork || frame.artwork.userData['fadeOpacity'] < 0.99)) {
+        this.hide();
+        return;
+      }
+      const clear = (path: GuidePath | undefined): path is GuidePath => !!path
+        && !obstacles.some((rect, i) => overlaps(path.clearance, rect, 3)
+          && (i >= artworkCount || !coveredOverlap(path.clearance, rect, artwork)))
+        && (phase !== 'peek' || (path.clearance.left >= 8 && path.clearance.top >= 8
+          && path.clearance.left + path.clearance.width <= width - 8));
+      const candidate = (above: boolean) =>
+        makeGuidePath(frame.artwork, slot, this.camera, width, height, this.bounds, above);
+      let path = this.path ?? candidate(false);
+      if (!this.path && !clear(path) && phase === 'peek') path = candidate(true);
+      if (!clear(path)) { this.hide(); return; }
+      this.path = path;
+    } else if (!slot) { this.hide(); return; }
 
     if (phase !== this.phase) {
       this.phase = phase;
@@ -125,6 +175,18 @@ export class GuideReview {
       }
     }
     this.phaseTime += dt;
+    if (worldMotion && this.path) {
+      const { from, to, rotation, scale } = this.path;
+      this.root.position.lerpVectors(from, to, guidePathFraction(phase === 'peek', this.phaseTime));
+      if (phase === 'follow') this.root.position.y += Math.sin(this.phaseTime * 2.3) * scale * 0.025;
+      this.root.quaternion.copy(rotation);
+      this.root.scale.setScalar(scale);
+      this.root.visible = true;
+      this.container.dataset['guideReviewState'] = phase;
+      this.label.hidden = true;
+      return;
+    }
+    if (!slot) return;
     const depth = phase === 'peek' && frame.artwork
       ? -frame.artwork.position.clone().applyMatrix4(this.camera.matrixWorldInverse).z + 0.25
       : 4;
@@ -149,14 +211,14 @@ export class GuideReview {
     this.model.traverse(node => {
       if (!(node instanceof THREE.Mesh)) return;
       for (const material of [node.material].flat() as THREE.Material[]) {
-        material.clippingPlanes = phase === 'peek' ? [this.clip] : null;
+        material.clippingPlanes = phase === 'peek' && !this.options.world ? [this.clip] : null;
       }
     });
     this.mixer?.update(dt);
     this.root.visible = true;
     this.container.dataset['guideReviewState'] = phase;
     this.label.hidden = true;
-    if (phase === 'entrance') {
+    if (phase === 'entrance' && this.options.hint) {
       this.label.style.right = `${width - slot.left - slot.width}px`;
       this.label.hidden = false;
       const labelHeight = this.label.offsetHeight;
@@ -202,6 +264,7 @@ export class GuideReview {
     this.root.visible = false;
     this.label.hidden = true;
     this.phase = undefined;
+    this.path = undefined;
     this.container.dataset['guideReviewState'] = 'hidden';
   }
 
