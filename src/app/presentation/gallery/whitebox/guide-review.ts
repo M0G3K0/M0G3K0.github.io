@@ -158,12 +158,16 @@ export class GuideReview {
     this.label.hidden = true;
     if (phase === 'entrance') {
       this.label.style.right = `${width - slot.left - slot.width}px`;
-      this.label.style.top = `${slot.top + slot.height}px`;
       this.label.hidden = false;
-      const rect = this.label.getBoundingClientRect();
-      if (obstacles.some(b => rect.left - origin.left < b.left + b.width
-        && rect.right - origin.left > b.left && rect.top - origin.top < b.top + b.height
-        && rect.bottom - origin.top > b.top)) this.label.hidden = true;
+      const labelHeight = this.label.offsetHeight;
+      const clear = [slot.top + slot.height, slot.top - labelHeight - 4].some(top => {
+        this.label.style.top = `${top}px`;
+        const rect = this.label.getBoundingClientRect();
+        return top >= 12 && top + labelHeight <= height - 12 && !obstacles.some(b =>
+          rect.left - origin.left < b.left + b.width && rect.right - origin.left > b.left
+          && rect.top - origin.top < b.top + b.height && rect.bottom - origin.top > b.top);
+      });
+      this.label.hidden = !clear;
     }
   }
 
