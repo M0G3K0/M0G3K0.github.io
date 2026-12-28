@@ -28,6 +28,7 @@ export class Navigation {
   private transition?: { points: THREE.Vector3[]; lengths: number[]; total: number; fromYaw: number; fromPitch: number; yaw: number; pitch: number; elapsed: number };
   private focused = false;
   isFocusSettled(): boolean { return this.focused && !this.transition && this.selected >= 0; }
+  isTransitioning(): boolean { return !!this.transition; }
   private path: THREE.Vector3[] = [];
   private touring = false;
   private dwell = 0;

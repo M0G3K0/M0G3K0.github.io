@@ -9,7 +9,7 @@ import { BOARD_THICKNESS, EdgeFinish, backingMaterials, createGlassEdgeMaterial,
 import { wrapBoards } from './loop-space';
 import { applyEntranceField, cameraTrialPose, defaultEntrancePose, parseSpaceTrial, type SpaceTrial } from './space-trial';
 import { applyArcLayout, arcEntrancePose, debugOrder, parseDebugCount, usesArcLayout, usesFocusTrial } from './arc-layout';
-import { retreatFocusNeighbors } from './focus-trial';
+import { approachOpacity, focusNeighborOpacity } from './focus-trial';
 import { parseWaterTrial, type WaterTrial } from './water-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 
@@ -35,7 +35,7 @@ export class WhiteboxEngine {
   private waterTrial: WaterTrial = 'current';
   private debugCount = 13;
   private orderSeed: number | null = null;
-  private focusHome: { x: number; y: number; z: number }[] | null = null;
+  private focusFade: number[] = [];
   private variation = 1;
   private edgeFinish: EdgeFinish = 'glass';
   private readonly matteBoardMaterial = createMatteBoardMaterial();
@@ -138,7 +138,7 @@ export class WhiteboxEngine {
     board.userData['workIndex'] = workIndex;
     board.userData['layoutId'] = `${WORKS[workIndex].image ?? WORKS[workIndex].youtubeId ?? String(workIndex)}#${serial}`;
     const backingGeometry = new THREE.BoxGeometry(height * ratio, height, BOARD_THICKNESS);
-    const backing = new THREE.Mesh(backingGeometry, backingMaterials(this.edgeFinish, this.matteBoardMaterial, this.glassEdgeMaterial));
+    const backing = new THREE.Mesh(backingGeometry, this.cloneBackingMaterials());
     backing.position.z = -0.017;
     board.add(backing);
     const backGeometry = new THREE.PlaneGeometry(height * ratio, height);
@@ -160,10 +160,12 @@ export class WhiteboxEngine {
   setQuality(quality: Quality): void { this.environment.setQuality(quality); }
   setEdgeFinish(finish: EdgeFinish): void {
     this.edgeFinish = finish;
-    const materials = backingMaterials(finish, this.matteBoardMaterial, this.glassEdgeMaterial);
     this.boards.forEach(board => {
       const backing = board.children[0] as THREE.Mesh | undefined;
-      if (backing) backing.material = materials;
+      if (!backing) return;
+      const previous = backing.material;
+      backing.material = this.cloneBackingMaterials();
+      (Array.isArray(previous) ? previous : [previous]).forEach(material => material.dispose());
     });
   }
   getEdgeFinish(): EdgeFinish { return this.edgeFinish; }
@@ -227,13 +229,14 @@ export class WhiteboxEngine {
   setWaterTrial(trial: WaterTrial): void { this.waterTrial = trial; this.environment.setWaterTrial(trial); }
   getWaterTrial(): WaterTrial { return this.waterTrial; }
   getRippleSnapshot(): ReturnType<Environment['getRippleSnapshot']> { return this.environment.getRippleSnapshot(); }
+  isFocusSettled(): boolean { return this.navigation.isFocusSettled(); }
 
   setVariation(value: number): void { this.variation = value; this.rebuildLayout(); }
 
   private rebuildLayout(): void {
     const restartTour = this.navigation.isTouring();
     this.navigation.stopTour();
-    this.restoreFocusHome();
+    this.focusFade = [];
     this.ensureDebugBoards();
     const pool = this.boards.slice(0, Math.min(this.debugCount, this.boards.length));
     const order = debugOrder(pool.length, this.orderSeed);
@@ -311,7 +314,8 @@ export class WhiteboxEngine {
       }
       if (!board) continue;
       const index = this.activeBoards.indexOf(board);
-      if (hitsThrough((board.material as THREE.MeshBasicMaterial).opacity)) continue;
+      const opacity = (board.material as THREE.MeshBasicMaterial).opacity;
+      if (this.selected >= 0 ? opacity < 0.2 : hitsThrough(opacity)) continue;
       if (index === this.selected && this.navigation.isFocusSettled()) { this.zoomListener?.(); return; }
       this.command({ type: 'focus', index });
       return;
@@ -342,11 +346,14 @@ export class WhiteboxEngine {
       this.updateBoardVisibility();
       this.navigation.update(delta);
     }
-    this.syncFocusTrial();
+    this.syncFocusTrial(this.paused ? 0 : delta);
     wrapBoards(this.activeBoards, this.camera.position);
     this.scene.updateMatrixWorld(true);
     this.updateBoardVisibility();
-    this.environment.update(this.boards, this.camera, this.paused ? 0 : delta);
+    this.environment.update(this.boards, this.camera, this.paused ? 0 : delta, {
+      touring: this.navigation.isTouring(),
+      transitioning: this.navigation.isTransitioning(),
+    });
     this.renderer.render(this.scene, this.camera);
     this.drawMap();
     this.elapsed += delta;
@@ -359,41 +366,53 @@ export class WhiteboxEngine {
     }
   }
 
-  private restoreFocusHome(): void {
-    if (!this.focusHome) return;
-    this.activeBoards.forEach((board, index) => {
-      const home = this.focusHome?.[index];
-      if (!home) return;
-      board.position.set(home.x, home.y, home.z);
+  private cloneBackingMaterials(): THREE.Material[] {
+    return backingMaterials(this.edgeFinish, this.matteBoardMaterial, this.glassEdgeMaterial).map(material => {
+      const cloned = material.clone();
+      cloned.transparent = true;
+      cloned.opacity = 1;
+      this.materials.push(cloned);
+      return cloned;
     });
-    this.focusHome = null;
   }
 
-  private syncFocusTrial(): void {
-    if (!usesFocusTrial(this.spaceTrial) || this.selected < 0 || !this.navigation.isFocusSettled()) {
-      this.restoreFocusHome();
-      return;
-    }
-    if (this.focusHome) return;
-    this.focusHome = this.activeBoards.map(board => ({ x: board.position.x, y: board.position.y, z: board.position.z }));
-    retreatFocusNeighbors(this.camera, this.activeBoards, this.selected);
+  private syncFocusTrial(delta: number): void {
+    const focused = usesFocusTrial(this.spaceTrial) && this.selected >= 0 && this.navigation.isFocusSettled();
+    const targets = focused
+      ? focusNeighborOpacity(this.camera, this.activeBoards, this.selected)
+      : this.activeBoards.map(() => 1);
+    if (this.focusFade.length !== this.activeBoards.length) this.focusFade = this.activeBoards.map(() => 1);
+    this.activeBoards.forEach((board, index) => {
+      this.focusFade[index] = approachOpacity(this.focusFade[index] ?? 1, targets[index] ?? 1, delta);
+    });
   }
 
   private updateBoardVisibility(): void {
     const hero = this.selected >= 0 ? this.activeBoards[this.selected] : undefined;
     this.boards.forEach(board => {
       const focusedHero = board === hero;
+      const activeIndex = this.activeBoards.indexOf(board);
       let opacity = 1;
       if (hero && !focusedHero && sightBlocked(this.camera.position, hero, board)) opacity = 0;
       else if (!hero) opacity = moveFadeOpacity(boardSurfaceDistance(this.camera.position, board), false);
+      if (activeIndex >= 0) opacity *= this.focusFade[activeIndex] ?? 1;
       const faces = [board, board.children.find(child => child.userData['artworkFace'] === 'back')].filter(Boolean) as THREE.Mesh[];
       faces.forEach(face => {
         const material = face.material as THREE.MeshBasicMaterial;
         material.opacity = opacity;
         material.depthWrite = opacity > 0.98;
       });
-      const backing = board.children.find(child => !child.userData['artworkFace']);
-      if (backing) backing.visible = opacity > 0.98;
+      const backing = board.children.find(child => !child.userData['artworkFace']) as THREE.Mesh | undefined;
+      if (backing) {
+        backing.visible = opacity > 0.08;
+        const materials = Array.isArray(backing.material) ? backing.material : [backing.material];
+        materials.forEach(material => {
+          material.transparent = opacity < 0.98;
+          material.opacity = opacity;
+          material.depthWrite = opacity > 0.98;
+        });
+      }
+      board.userData['fadeOpacity'] = opacity;
       board.userData['passThrough'] = hero
         ? opacity < 0.95
         : boardSurfaceDistance(this.camera.position, board) < VIEWING.fadeStart;

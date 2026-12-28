@@ -167,6 +167,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
         focus: (index: number) => engine.focusWork(index),
         snapshot: () => engine.getLayoutSnapshot(),
         ripple: () => engine.getRippleSnapshot(),
+        settled: () => engine.isFocusSettled(),
       };
     }
     this.engine.setMap(this.map!.nativeElement);

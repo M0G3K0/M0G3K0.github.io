@@ -74,10 +74,11 @@ describe('Navigation', () => {
     expect((Math.max(...ys) - Math.min(...ys)) / 2).toBeLessThanOrEqual(0.601);
     expect(camera.rotation.z).toBe(0);
   });
-  it.each([0.68, 1.13, 2.29].flatMap(ratio => [
-    { ratio, aspect: 1280 / 800, fov: 54 },
+  it.each([2360 / 1640, 16 / 9, 1014 / 1500, 2500 / 1752].flatMap(ratio => [
+    { ratio, aspect: 1280 / 720, fov: 54 },
     { ratio, aspect: 390 / 844, fov: 70 },
-  ]))('fits representative ratio $ratio in the actual viewport', ({ ratio, aspect, fov }) => {
+    { ratio, aspect: 320 / 568, fov: 70 },
+  ]))('fits work ratio $ratio at $aspect without cropping width or height', ({ ratio, aspect, fov }) => {
     const { camera, board, navigation } = setup(ratio, aspect, fov);
     navigation.command({ type: 'focus', index: 0 });
     for (let i = 0; i < 100; i++) navigation.update(0.02);
