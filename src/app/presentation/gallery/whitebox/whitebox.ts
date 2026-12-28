@@ -5,7 +5,7 @@ import { Quality } from './environment';
 import { WhiteboxEngine } from './whitebox-engine';
 import { EdgeFinish } from './board-finish';
 import { selectedIndexLabel } from './hud-index';
-import { LOD_TRIALS, type LodTrial } from './artwork-lod';
+import { isUsableMoviePoster, LOD_TRIALS, nextMoviePosterFallback, type LodTrial } from './artwork-lod';
 import type { PerfSnapshot } from './perf-meter';
 import { hudTrialClass, parseHudTrial, type HudTrial } from './hud-trial';
 import { canShowPlayAffordance, initialVideoUiState, isVideoViewing, parseVideoTrial, reduceVideoUi, VIDEO_MOCK_NOTE, videoFocusSelector, type VideoTrial, type VideoUiState } from './video-ui';
@@ -70,7 +70,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
             <button #videoClose type="button" class="video-close" (click)="closeVideoMock()">閉じる</button>
             <div class="video-player" [style.left.px]="playerRect().left" [style.top.px]="playerRect().top" [style.width.px]="playerRect().width" [style.height.px]="playerRect().height">
               <div class="video-picture" [style.width.px]="pictureRect().width" [style.height.px]="pictureRect().height">
-                @if (videoPoster()) { <img [src]="videoPoster()" alt="選択中の動画ポスター"> }
+                @if (videoPoster()) { <img [src]="videoPoster()" alt="選択中の動画ポスター" (load)="onVideoPosterLoad($event)" (error)="fallbackVideoPoster()"> }
               </div>
             </div>
           </div>
@@ -79,7 +79,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
           <div class="zoom" role="dialog" aria-modal="true" aria-label="画像の拡大">
             <button type="button" (click)="closeZoom()">閉じる</button>
             <div class="zoom-view" (wheel)="zoomWheel($event)" (pointerdown)="zoomPointerDown($event)" (pointermove)="zoomPointerMove($event)" (pointerup)="zoomPointerUp($event)" (pointercancel)="zoomPointerUp($event)" (dblclick)="zoomScale.set(zoomScale() > 1 ? 1 : 2)">
-              <img [src]="zoomUrl()" alt="選択中の作品" draggable="false" [style.transform]="'translate(' + zoomX() + 'px,' + zoomY() + 'px) scale(' + zoomScale() + ')' ">
+              <img [src]="zoomUrl()" alt="選択中の作品" draggable="false" [style.transform]="'translate(' + zoomX() + 'px,' + zoomY() + 'px) scale(' + zoomScale() + ')' " (load)="onZoomPosterLoad($event)" (error)="fallbackZoomPoster()">
             </div>
             <div class="zoom-controls"><button type="button" (click)="zoomScale.set(Math.max(1, zoomScale() - 0.5))">縮小</button><button type="button" (click)="zoomScale.set(Math.min(4, zoomScale() + 0.5))">拡大</button></div>
           </div>
@@ -398,6 +398,20 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.pictureRect.set(letterbox16x9({ left: 0, top: 0, width: player.width, height: player.height }));
   }
   closeZoom(): void { this.zoomPointers.clear(); this.zoomUrl.set(null); this.engine?.setPaused(false); }
+  onZoomPosterLoad(event: Event): void { this.replaceUnusablePoster(event, url => this.zoomUrl.set(url)); }
+  fallbackZoomPoster(): void { this.advancePosterFallback(this.zoomUrl(), url => this.zoomUrl.set(url)); }
+  onVideoPosterLoad(event: Event): void { this.replaceUnusablePoster(event, url => this.videoPoster.set(url)); }
+  fallbackVideoPoster(): void { this.advancePosterFallback(this.videoPoster(), url => this.videoPoster.set(url)); }
+  private replaceUnusablePoster(event: Event, apply: (url: string) => void): void {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.src.includes('i.ytimg.com')) return;
+    const file = image.src.slice(image.src.lastIndexOf('/') + 1);
+    if (!isUsableMoviePoster(image.naturalWidth, image.naturalHeight, file)) this.advancePosterFallback(image.src, apply);
+  }
+  private advancePosterFallback(current: string | null, apply: (url: string) => void): void {
+    const next = current ? nextMoviePosterFallback(current) : null;
+    if (next) apply(next);
+  }
   zoomPointerDown(event: PointerEvent): void {
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     this.zoomPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });

@@ -12,7 +12,7 @@ import { applyArcLayout, arcEntrancePose, debugOrder, parseDebugCount, usesArcLa
 import { approachOpacity, focusNeighborOpacity } from './focus-trial';
 import { parseWaterTrial, type WaterTrial } from './water-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
-import { parseLodTrial, type LodTrial } from './artwork-lod';
+import { parseLodTrial, posterUrl, type LodTrial } from './artwork-lod';
 import { ArtworkTextureManager, type ArtworkLodSnapshot } from './artwork-textures';
 import { PerfMeter, type PerfSnapshot } from './perf-meter';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
@@ -22,7 +22,7 @@ let illustIndex = 0;
 const RATIOS = WORKS.map(work => work.type === 'movie' ? 16 / 9 : ILLUST_RATIOS[illustIndex++]);
 const imageUrl = (index: number): string => {
   const work = WORKS[index];
-  return work.image ? new URL(work.image, document.baseURI).href : `https://i.ytimg.com/vi/${work.youtubeId}/mqdefault.jpg`;
+  return work.image ? new URL(work.image, document.baseURI).href : posterUrl(work.youtubeId ?? '', 'high');
 };
 export class WhiteboxEngine {
   private readonly scene = new THREE.Scene();
@@ -197,7 +197,7 @@ export class WhiteboxEngine {
     const index = typeof board?.userData['workIndex'] === 'number' ? board.userData['workIndex'] as number : -1;
     if (index < 0) return null;
     const image = (board?.material as THREE.MeshBasicMaterial).map?.image;
-    // 3D ZOOM は表示中 LOD ではなく原本を使う。
+    // 3D ZOOM は表示中 LOD ではなく原本、動画は高画質の静止ポスターを使う。
     return image instanceof HTMLCanvasElement ? image.toDataURL() : imageUrl(index);
   }
 

@@ -53,7 +53,7 @@ export function manifestEntry(work: Work): LodManifestWork | undefined {
 }
 
 export function originalLongSide(work: Work, loaded?: { width: number; height: number }): number {
-  if (work.type === 'movie' || !work.image) return 320;
+  if (work.type === 'movie' || !work.image) return Math.max(MOVIE_POSTER_HIGH_LONG, loaded ? Math.max(loaded.width, loaded.height) : 0);
   const entry = manifestEntry(work);
   if (entry) return Math.max(entry.original.width, entry.original.height);
   if (loaded) return Math.max(loaded.width, loaded.height);
@@ -61,7 +61,12 @@ export function originalLongSide(work: Work, loaded?: { width: number; height: n
 }
 
 export function lodPixelSize(work: Work, level: LodLevel, loaded?: { width: number; height: number }): { width: number; height: number } {
-  if (work.type === 'movie' || !work.image) return { width: 320, height: 180 };
+  if (work.type === 'movie' || !work.image) {
+    if (loaded && (level !== 512 || Math.max(loaded.width, loaded.height) <= 512)) {
+      return { width: loaded.width, height: loaded.height };
+    }
+    return level === 512 ? { width: 320, height: 180 } : { width: 1280, height: 720 };
+  }
   const entry = manifestEntry(work);
   if (!entry) {
     if (loaded) return { width: loaded.width, height: loaded.height };
@@ -92,8 +97,70 @@ export function estimateLodBytes(work: Work, level: LodLevel, loaded?: { width: 
   return rgbaMipBytes(size.width, size.height);
 }
 
-export function posterUrl(youtubeId: string): string {
-  return `https://i.ytimg.com/vi/${youtubeId}/mqdefault.jpg`;
+export type MoviePosterQuality = 'low' | 'high';
+
+/** 公開静止サムネの確認済み上限。採用値ではない。 */
+export const MOVIE_POSTER_HIGH_LONG = 1280;
+export const MOVIE_POSTER_ASPECT = 16 / 9;
+const MOVIE_POSTER_HIGH_FILES = ['maxresdefault.jpg', 'hq720.jpg', 'mqdefault.jpg'] as const;
+const MOVIE_POSTER_LOW_FILES = ['mqdefault.jpg'] as const;
+
+export function posterUrl(youtubeId: string, quality: MoviePosterQuality = 'low'): string {
+  const file = quality === 'high' ? 'maxresdefault.jpg' : 'mqdefault.jpg';
+  return `https://i.ytimg.com/vi/${youtubeId}/${file}`;
+}
+
+export function moviePosterQualityForLod(level: LodLevel): MoviePosterQuality {
+  return level === 512 ? 'low' : 'high';
+}
+
+export function moviePosterCandidates(youtubeId: string, quality: MoviePosterQuality): string[] {
+  const files = quality === 'high' ? MOVIE_POSTER_HIGH_FILES : MOVIE_POSTER_LOW_FILES;
+  return files.map(file => `https://i.ytimg.com/vi/${youtubeId}/${file}`);
+}
+
+export function isSixteenNinePoster(width: number, height: number): boolean {
+  if (width <= 0 || height <= 0) return false;
+  return Math.abs(width / height - MOVIE_POSTER_ASPECT) / MOVIE_POSTER_ASPECT <= 0.03;
+}
+
+export function isDummyMoviePoster(width: number, height: number): boolean {
+  return width <= 120 && height <= 90;
+}
+
+export function isUsableMoviePoster(width: number, height: number, file: string): boolean {
+  if (!isSixteenNinePoster(width, height) || isDummyMoviePoster(width, height)) return false;
+  if (file.includes('mqdefault')) return Math.max(width, height) >= 160;
+  return Math.max(width, height) >= 640;
+}
+
+export function nextMoviePosterFallback(url: string): string | null {
+  const match = url.match(/^(https:\/\/i\.ytimg\.com\/vi\/[^/]+\/)(maxresdefault|hq720|mqdefault)\.jpg(?:\?.*)?$/);
+  if (!match) return null;
+  if (match[2] === 'maxresdefault') return `${match[1]}hq720.jpg`;
+  if (match[2] === 'hq720') return `${match[1]}mqdefault.jpg`;
+  return null;
+}
+
+export function chooseMovieLod(options: {
+  trial: LodTrial;
+  projectedPx: number;
+  current: LodLevel;
+  focused: boolean;
+  now: number;
+  lastChangeAt: number;
+}): LodLevel {
+  if (options.trial === '512') return 512;
+  if (options.trial === '1024' || options.trial === 'original') return 'original';
+  return chooseLod({
+    trial: 'adaptive',
+    projectedPx: options.projectedPx,
+    originalLong: MOVIE_POSTER_HIGH_LONG,
+    current: options.current,
+    focused: options.focused,
+    now: options.now,
+    lastChangeAt: options.lastChangeAt,
+  });
 }
 
 export function artworkAssetPath(work: Work, level: LodLevel): string | null {
@@ -107,7 +174,7 @@ export function artworkAssetPath(work: Work, level: LodLevel): string | null {
 }
 
 export function artworkAssetUrl(work: Work, level: LodLevel, baseURI: string): string {
-  if (work.type === 'movie' && work.youtubeId) return posterUrl(work.youtubeId);
+  if (work.type === 'movie' && work.youtubeId) return posterUrl(work.youtubeId, moviePosterQualityForLod(level));
   const path = artworkAssetPath(work, level) ?? work.image;
   return path ? new URL(path, baseURI).href : '';
 }

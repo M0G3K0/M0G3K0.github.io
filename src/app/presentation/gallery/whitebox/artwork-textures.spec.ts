@@ -5,6 +5,12 @@ import { estimateLodBytes } from './artwork-lod';
 import { ArtworkTextureManager, type ImageLoader } from './artwork-textures';
 
 function fakeImage(url: string): HTMLImageElement {
+  if (url.includes('maxresdefault') || url.includes('hq720')) {
+    return { src: url, naturalWidth: 1280, naturalHeight: 720 } as HTMLImageElement;
+  }
+  if (url.includes('mqdefault')) {
+    return { src: url, naturalWidth: 320, naturalHeight: 180 } as HTMLImageElement;
+  }
   return { src: url, naturalWidth: 64, naturalHeight: 64 } as HTMLImageElement;
 }
 
@@ -274,6 +280,33 @@ describe('artwork textures', () => {
     expect(urls[0]).toContain('i.ytimg.com');
     expect(urls[0]).toContain('mqdefault.jpg');
     expect(urls[0]).not.toContain('youtube.com/watch');
+    manager.dispose();
+  });
+
+  it('upgrades a focused movie poster and falls back when the high candidate is a dummy', async () => {
+    const urls: string[] = [];
+    const movieIndex = WORKS.findIndex(work => work.type === 'movie');
+    const manager = new ArtworkTextureManager(WORKS, 'baseline', 'https://example.test/', async url => {
+      urls.push(url);
+      if (url.includes('maxresdefault')) return { src: url, naturalWidth: 120, naturalHeight: 90 } as HTMLImageElement;
+      return fakeImage(url);
+    });
+    const texture = manager.createTexture(movieIndex, 16 / 9);
+    await flush();
+    expect((texture.image as HTMLImageElement).src).toContain('mqdefault.jpg');
+
+    const camera = new THREE.PerspectiveCamera(54, 1.5, 0.1, 800);
+    camera.position.set(0, 1.65, 5);
+    manager.update({
+      camera, boards: [boardWith(texture, 0, 3.2)], selected: 0, viewportHeight: 720, pixelRatio: 1.5, now: 50,
+    });
+    await flush();
+    expect(urls.some(url => url.includes('maxresdefault.jpg'))).toBe(true);
+    expect(urls.some(url => url.includes('hq720.jpg'))).toBe(true);
+    expect((texture.image as HTMLImageElement).src).toContain('hq720.jpg');
+    expect((texture.image as HTMLImageElement).naturalWidth).toBe(1280);
+    expect(urls.every(url => url.includes('i.ytimg.com'))).toBe(true);
+    expect(urls.some(url => url.includes('youtube.com/watch') || url.includes('.mp4'))).toBe(false);
     manager.dispose();
   });
 });
