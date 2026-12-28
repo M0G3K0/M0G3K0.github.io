@@ -18,11 +18,11 @@
 
 表裏と Standard 鏡像は同じ `Texture` を参照し、解像度変更は `image` 差し替えで同期する。破棄済み・古い非同期ロードは generation で捨てる。表示中の LOD と同じでも、進行中の要求が別なら generation を進めて古い原本を捨てる。失敗した段は 2000ms 待ってから再要求する。最後に成功した画像は維持する。3D ZOOM は表示中 LOD ではなく原本 URL を使う。
 
-キャッシュは decoded RGBA バイトを記録する。GPU 概算（RGBA8 mip）とは別。表示中の画像は残し、未使用分を LRU で件数 36 と 96MiB の試作上限まで落とす。adaptive の GPU 概算が 72MiB を超えたら、フォーカス以外を 512 に抑える。未登録画像は派生を使わず原本を読み、寸法が分かるまで概算 0、分かったあとは実寸で推計する。
+キャッシュは decoded RGBA バイトを記録する。GPU 概算（RGBA8 mip）とは別。表示中の画像は残し、未使用分を LRU で件数 36 と 96MiB の試作上限まで落とす。trim は remember だけでなく apply と disposeSlot のあとにも行う。表示中だけで件数または 96MiB を超える場合は、live を捨てずに上限超過のままにする。adaptive の配分は現在 LOD と pending の大きい方を予約し、選択中の原本を優先する。72MiB を下回っても、上げ差分が収まる板だけ hold を外す。未登録画像は派生を使わず原本を読み、寸法が分かるまで概算 0、分かったあとは実寸で推計する。
 
 ## 計測
 
-debug の「30秒計測」または `window.__galleryDebug.measure(30000)`。前景 30 秒以上。除外するのは `document.hidden` と復帰直後 750ms だけ。可視中の 1 秒以上の stall は母数、前景時間、p95 に含める。記録するのは平均 FPS、中央 FPS、p95 フレーム時間、draw calls、`renderer.info.memory.textures`（個数）、前景時間、wall time、stall 件数、hidden/resume 除外件数。停止・画面離脱・連続 start は計測 promise を失敗として settle する。画像容量は RGBA8 mip 概算であり GPU 実測ではない。画面上の 0.5 秒 live FPS は非正式。
+debug の「30秒計測」または `window.__galleryDebug.measure(30000)`。前景 30 秒以上。除外するのは hidden 区間と復帰直後 750ms だけ。hidden は rAF の `document.hidden` に加え `visibilitychange` でも切る。rAF が止まったタブでも、復帰時の巨大 delta を可視 stall にしない。可視中の 1 秒以上の stall は母数、前景時間、p95 に含める。計測中の各 frame では snapshot の sort をしない。記録するのは平均 FPS、中央 FPS、p95 フレーム時間、draw calls、`renderer.info.memory.textures`（個数）、前景時間、wall time、stall 件数、hidden/resume 除外件数。停止・画面離脱・連続 start は計測 promise を失敗として settle する。画像容量は RGBA8 mip 概算であり GPU 実測ではない。画面上の 0.5 秒 live FPS は非正式。
 
 再現: `scripts/step8-verify.mjs`（スクショと LOD snapshot）、`scripts/step8-measure.mjs`（条件別 30 秒）、`scripts/step8-followup.mjs`（切替前後・細線・DPR 上限・17/30・ZOOM・2 条件計測）。どれも `puppeteer-core` とローカル Chrome が必要。
 
@@ -30,7 +30,7 @@ debug の「30秒計測」または `window.__galleryDebug.measure(30000)`。前
 
 環境: HeadlessChrome 157、DPR 1、SwiftShader。物理 PC / スマホではない。PC 55FPS・スマホ 30FPS の達成は主張しない。実機性能は未確認。
 
-単体テスト 139/139、`ng build` 成功。製品入口では debug UI なし、画像リクエスト 13。可視 1.2 秒 stall を含めること、連続 start / cancel で promise が残らないこと、フォーカス解除後の原本キャンセル、512 固定切替後の遅延原本、dispose 後の cache 非復元、失敗 backoff、未使用 cache の byte 上限は単体テストで確認した。
+単体テスト 142/142、`ng build` 成功。製品入口では debug UI なし、画像リクエスト 13。可視 1.2 秒 stall を含めること、連続 start / cancel で promise が残らないこと、フォーカス解除後の原本キャンセル、512 固定切替後の遅延原本、dispose 後の cache 非復元、失敗 backoff、未使用 cache の byte 上限は単体テストで確認した。
 
 概算容量（13板、ポスター含む）:
 
@@ -82,5 +82,6 @@ UI 確認では、adaptive のフォーカス、NEXT、PREV、解除、ツアー
 - High/Standard/Low × 探索/フォーカス × PC/スマホ幅 × baseline/adaptive の残り計測
 - 連続 NEXT/PREV 中の失敗ロード、dispose race の実ブラウザ再現（単体テストでは確認）
 - ポップインの連続フレーム記録
-- 72MiB を超える負荷での budgetHold 実画面
+- 72MiB を超える負荷での budgetHold 実画面（単体テストでは人工 fixture で往復しないことを確認）
 - 採用する LOD 規則とメモリ上限
+- 実機 FPS。統合後に確認する

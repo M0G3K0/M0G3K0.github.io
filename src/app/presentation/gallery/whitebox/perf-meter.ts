@@ -51,6 +51,7 @@ export class PerfMeter {
   private lastHidden = false;
   private resumeUntil = 0;
   private foregroundMs = 0;
+  private frameSumMs = 0;
   private frames = 0;
   private stallFrames = 0;
   private stallMs = 0;
@@ -73,6 +74,7 @@ export class PerfMeter {
     this.lastHidden = false;
     this.resumeUntil = 0;
     this.foregroundMs = 0;
+    this.frameSumMs = 0;
     this.frames = 0;
     this.stallFrames = 0;
     this.stallMs = 0;
@@ -91,22 +93,45 @@ export class PerfMeter {
     return this.settle(true, reason);
   }
 
+  /** rAF が止まっても hidden 区間を切る。sample が無くても復帰 delta を stall にしない。 */
+  noteVisibility(hidden: boolean, now: number): void {
+    if (!this.running) return;
+    if (!this.started) {
+      this.started = true;
+      this.startedAt = now;
+    }
+    if (hidden === this.lastHidden) {
+      this.lastNow = now;
+      return;
+    }
+    if (hidden) {
+      this.excludedHidden += 1;
+    } else {
+      this.resumeUntil = now + RESUME_SKIP_MS;
+      this.excludedResume += 1;
+    }
+    this.lastHidden = hidden;
+    this.lastNow = now;
+  }
+
+  /** 進行中は snapshot を作らない。完了時だけ確定値を返す。 */
   sample(sample: PerfSample): PerfSnapshot | null {
     if (!this.running) return null;
     if (!this.started) {
       this.started = true;
       this.startedAt = sample.now;
     }
-    const hidden = sample.hidden;
-    if (this.lastHidden && !hidden) this.resumeUntil = sample.now + RESUME_SKIP_MS;
-    this.lastHidden = hidden;
+    const hidden = sample.hidden || this.lastHidden;
+    if (this.lastHidden && !sample.hidden) this.noteVisibility(false, sample.now);
+    else if (!this.lastHidden && sample.hidden) this.noteVisibility(true, sample.now);
 
-    if (this.lastNow !== null) {
+    if (this.lastNow !== null && sample.now !== this.lastNow) {
       const delta = sample.now - this.lastNow;
-      if (hidden) this.excludedHidden += 1;
+      if (hidden || sample.hidden) this.excludedHidden += 1;
       else if (sample.now < this.resumeUntil) this.excludedResume += 1;
       else if (delta > 0) {
         this.frameMs.push(delta);
+        this.frameSumMs += delta;
         this.frames += 1;
         this.foregroundMs += delta;
         this.lastDrawCalls = sample.drawCalls;
@@ -117,15 +142,16 @@ export class PerfMeter {
         }
       }
     }
+    this.lastHidden = sample.hidden;
     this.lastNow = sample.now;
 
     if (this.foregroundMs >= this.durationMs) return this.settle(false, null);
-    return this.snapshot(true);
+    return null;
   }
 
   snapshot(running = this.running): PerfSnapshot {
     const sorted = [...this.frameMs].sort((a, b) => a - b);
-    const meanFrame = this.frameMs.length ? this.frameMs.reduce((sum, value) => sum + value, 0) / this.frameMs.length : 0;
+    const meanFrame = this.frames ? this.frameSumMs / this.frames : 0;
     const medianFrame = median(this.frameMs);
     const wallMs = this.started && this.lastNow !== null ? Math.max(0, this.lastNow - this.startedAt) : 0;
     return {
@@ -145,7 +171,7 @@ export class PerfMeter {
       p95FrameMs: sorted.length ? percentile(sorted, 95) : null,
       drawCalls: this.frames ? this.lastDrawCalls : null,
       textures: this.frames ? this.lastTextures : null,
-      note: '可視中の1秒以上の stall は除外しない。hidden と復帰直後だけ除外する。renderer.info.memory.textures は個数。画像容量は RGBA8 mip 概算であり GPU 実測ではない。',
+      note: '可視中の1秒以上の stall は除外しない。hidden と復帰直後だけ除外する。visibilitychange で rAF 停止中の hidden 区間を切る。renderer.info.memory.textures は個数。画像容量は RGBA8 mip 概算であり GPU 実測ではない。',
     };
   }
 

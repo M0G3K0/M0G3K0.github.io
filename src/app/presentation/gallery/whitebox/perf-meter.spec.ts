@@ -75,6 +75,49 @@ describe('perf meter', () => {
     throw new Error('stall を含む計測が完了しませんでした');
   });
 
+  it('excludes a hidden interval with zero samples and still counts a visible long frame', async () => {
+    const meter = new PerfMeter();
+    const done = meter.start(30000);
+    let now = 0;
+    meter.sample({ now, hidden: false, drawCalls: 4, textures: 2 });
+    now += 16;
+    meter.sample({ now, hidden: false, drawCalls: 4, textures: 2 });
+    now += 8;
+    meter.noteVisibility(true, now);
+    now += 5000;
+    meter.noteVisibility(false, now);
+    now += 16;
+    meter.sample({ now, hidden: false, drawCalls: 4, textures: 2 });
+    const afterResume = meter.snapshot();
+    expect(afterResume.excludedHidden).toBeGreaterThan(0);
+    expect(afterResume.excludedResume).toBeGreaterThan(0);
+    expect(afterResume.stallFrames).toBe(0);
+    expect(afterResume.frames).toBe(1);
+    expect(afterResume.foregroundMs).toBe(16);
+
+    now += 800;
+    meter.sample({ now, hidden: false, drawCalls: 5, textures: 2 });
+    now += 1200;
+    meter.sample({ now, hidden: false, drawCalls: 5, textures: 2 });
+    const mid = meter.snapshot();
+    expect(mid.stallFrames).toBe(1);
+    expect(mid.stallMs).toBe(1200);
+    expect(mid.p95FrameMs).toBe(1200);
+    expect(mid.frames).toBe(3);
+
+    while (meter.snapshot().running) {
+      now += 16;
+      const result = meter.sample({ now, hidden: false, drawCalls: 5, textures: 2 });
+      if (result && !result.running) {
+        expect(result.failed).toBe(false);
+        expect(result.stallFrames).toBe(1);
+        await expect(done).resolves.toMatchObject({ stallFrames: 1, failed: false });
+        return;
+      }
+    }
+    throw new Error('hidden 区間のあと計測が完了しませんでした');
+  });
+
   it('settles the previous promise on restart, cancel, and does not leave it pending', async () => {
     const meter = new PerfMeter();
     const first = meter.start(30000);

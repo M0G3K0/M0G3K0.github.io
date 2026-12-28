@@ -28,6 +28,7 @@ export interface ArtworkLodSnapshot {
   estimatedBytes: number;
   cacheEntries: number;
   cacheBytes: number;
+  cacheLiveOverLimit: boolean;
   loads: ArtworkLoadStats;
 }
 
@@ -176,6 +177,7 @@ export class ArtworkTextureManager {
         now: options.now,
         lastChangeAt: slot.lastChangeAt,
       });
+      if (focused) slot.budgetHold = false;
       if (slot.budgetHold && !focused && this.trial === 'adaptive') wanted = 512;
       this.syncWanted(slot, wanted, options.now);
     });
@@ -198,6 +200,7 @@ export class ArtworkTextureManager {
       estimatedBytes: this.estimatedBytes(),
       cacheEntries: this.cache.size,
       cacheBytes: this.cacheBytes(),
+      cacheLiveOverLimit: this.liveCacheOverLimit(),
       loads: { ...this.loads },
     };
   }
@@ -210,6 +213,13 @@ export class ArtworkTextureManager {
     return [...this.cache.values()].reduce((sum, entry) => sum + entry.bytes, 0);
   }
 
+  reservedBytes(): number {
+    return this.slots.reduce((sum, slot) => {
+      if (slot.disposed) return sum;
+      return sum + estimateLodBytes(this.works[slot.workIndex], this.reservedLevel(slot), slot.loadedSize);
+    }, 0);
+  }
+
   disposeSlot(texture: THREE.Texture): void {
     const slot = this.slots.find(item => item.texture === texture);
     if (!slot) return;
@@ -217,6 +227,7 @@ export class ArtworkTextureManager {
     slot.generation += 1;
     slot.pending = null;
     slot.texture.dispose();
+    this.trimCache();
   }
 
   dispose(): void {
@@ -272,6 +283,7 @@ export class ArtworkTextureManager {
         return;
       }
       this.applyImage(slot, image, level);
+      this.trimCache();
       slot.failedLevel = null;
       slot.retryAt = 0;
       this.loads.completed += 1;
@@ -287,6 +299,7 @@ export class ArtworkTextureManager {
       slot.retryAt = this.clock + LOD_MEMORY.failBackoffMs;
       if (!slot.ready) this.applyImage(slot, fallbackImage(work, slot.ratio), slot.lod);
       slot.pending = null;
+      this.trimCache();
     });
   }
 
@@ -314,14 +327,38 @@ export class ArtworkTextureManager {
     if (this.disposed) return;
     const size = imageSize(image);
     this.cache.set(url, { image, bytes: Math.max(1, size.width) * Math.max(1, size.height) * 4, usedAt: this.clock });
-    this.trimCache();
+    this.trimCache(url);
   }
 
-  private trimCache(): void {
-    const live = new Set(this.slots.filter(slot => !slot.disposed).map(slot => slot.texture.image));
+  private liveUrls(pendingUrl?: string): Set<string> {
+    const urls = new Set<string>();
+    if (pendingUrl) urls.add(pendingUrl);
+    this.slots.forEach(slot => {
+      if (slot.disposed) return;
+      const work = this.works[slot.workIndex];
+      urls.add(artworkAssetUrl(work, slot.lod, this.baseURI));
+      if (slot.pending) urls.add(artworkAssetUrl(work, slot.pending, this.baseURI));
+    });
+    return urls;
+  }
+
+  private liveCacheBytes(): number {
+    const live = this.liveUrls();
+    return [...this.cache.entries()].reduce((sum, [url, entry]) => live.has(url) ? sum + entry.bytes : sum, 0);
+  }
+
+  private liveCacheOverLimit(): boolean {
+    const live = this.liveUrls();
+    const liveEntries = [...this.cache.keys()].filter(url => live.has(url)).length;
+    return liveEntries > LOD_MEMORY.cacheEntries || this.liveCacheBytes() > LOD_MEMORY.cacheBytes;
+  }
+
+  private trimCache(pendingUrl?: string): void {
+    const live = this.liveUrls(pendingUrl);
     const unused = [...this.cache.entries()]
-      .filter(([, entry]) => !live.has(entry.image))
+      .filter(([url]) => !live.has(url))
       .sort((a, b) => a[1].usedAt - b[1].usedAt);
+    // 表示中と pending の URL は残す。live だけで件数または 96MiB を超える場合は上限超過のままにする。
     while (unused.length && (this.cache.size > LOD_MEMORY.cacheEntries || this.cacheBytes() > LOD_MEMORY.cacheBytes)) {
       const [url] = unused.shift()!;
       this.cache.delete(url);
@@ -339,21 +376,59 @@ export class ArtworkTextureManager {
     slot.loadedSize = imageSize(image);
   }
 
+  private reservedLevel(slot: Slot): LodLevel {
+    if (slot.pending && lodRank(slot.pending) > lodRank(slot.lod)) return slot.pending;
+    return slot.lod;
+  }
+
   private enforceBudget(selected: number, boards: THREE.Mesh[]): void {
     if (this.trial !== 'adaptive') return;
-    if (this.estimatedBytes() <= LOD_MEMORY.adaptiveBudgetBytes) {
-      this.slots.forEach(slot => { slot.budgetHold = false; });
-      return;
+    const items = boards.map((board, index) => ({
+      slot: this.slotForBoard(board),
+      index,
+      projected: this.slotForBoard(board)?.projectedPx ?? 0,
+    })).filter(item => item.slot && !item.slot.disposed);
+
+    if (this.reservedBytes() > LOD_MEMORY.adaptiveBudgetBytes) {
+      const ranked = items
+        .filter(item => item.index !== selected && lodRank(this.reservedLevel(item.slot!)) > 0)
+        .sort((a, b) => a.projected - b.projected);
+      for (const item of ranked) {
+        if (this.reservedBytes() <= LOD_MEMORY.adaptiveBudgetBytes) break;
+        const slot = item.slot!;
+        slot.budgetHold = true;
+        if (slot.pending !== 512 && (lodRank(slot.lod) > 0 || (slot.pending && lodRank(slot.pending) > 0))) {
+          this.request(slot, 512);
+        }
+      }
     }
-    const ranked = boards
-      .map((board, index) => ({ slot: this.slotForBoard(board), index, projected: this.slotForBoard(board)?.projectedPx ?? 0 }))
-      .filter(item => item.slot && !item.slot.disposed && item.index !== selected && item.slot.lod !== 512)
-      .sort((a, b) => a.projected - b.projected);
-    for (const item of ranked) {
-      if (this.estimatedBytes() <= LOD_MEMORY.adaptiveBudgetBytes) break;
+
+    let reserved = this.reservedBytes();
+    const held = items
+      .filter(item => item.slot!.budgetHold && item.index !== selected)
+      .sort((a, b) => b.projected - a.projected);
+    for (const item of held) {
+      if (reserved > LOD_MEMORY.adaptiveBudgetBytes) break;
       const slot = item.slot!;
-      slot.budgetHold = true;
-      if (lodRank(slot.lod) > 0 && slot.pending !== 512) this.request(slot, 512);
+      const work = this.works[slot.workIndex];
+      const wanted = chooseLod({
+        trial: this.trial,
+        projectedPx: slot.projectedPx,
+        originalLong: originalLongSide(work, slot.loadedSize),
+        current: slot.lod,
+        focused: false,
+        now: this.clock,
+        lastChangeAt: slot.lastChangeAt,
+      });
+      if (lodRank(wanted) <= lodRank(this.reservedLevel(slot))) {
+        slot.budgetHold = false;
+        continue;
+      }
+      const delta = estimateLodBytes(work, wanted, slot.loadedSize) - estimateLodBytes(work, this.reservedLevel(slot), slot.loadedSize);
+      if (reserved + Math.max(0, delta) <= LOD_MEMORY.adaptiveBudgetBytes) {
+        slot.budgetHold = false;
+        reserved += Math.max(0, delta);
+      }
     }
   }
 }

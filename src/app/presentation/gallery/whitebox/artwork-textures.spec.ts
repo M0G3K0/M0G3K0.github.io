@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { WORKS } from '../../../domain/works/works';
+import { estimateLodBytes } from './artwork-lod';
 import { ArtworkTextureManager, type ImageLoader } from './artwork-textures';
 
 function fakeImage(url: string): HTMLImageElement {
@@ -183,6 +184,80 @@ describe('artwork textures', () => {
     original!.resolve(fakeImage(original!.url));
     await flush();
     expect((texture.image as HTMLImageElement).src).toContain('img/lod/512/rin01.jpg');
+    manager.dispose();
+  });
+
+  it('keeps a stable lod allocation after a 72MiB overflow, including pending upgrades', async () => {
+    const { loader, pending } = deferredLoader();
+    const manager = new ArtworkTextureManager(WORKS, 'adaptive', 'https://example.test/', loader);
+    const illust = WORKS.map((work, index) => ({ work, index })).filter(item => item.work.type === 'illust');
+    const textures = illust.map(item => manager.createTexture(item.index, 1.4));
+    pending.splice(0).forEach(item => item.resolve(fakeImage(item.url)));
+    await flush();
+
+    const camera = new THREE.PerspectiveCamera(54, 1.5, 0.1, 800);
+    camera.position.set(0, 1.65, 1.1);
+    const boards = textures.map(texture => boardWith(texture, 0, 0.2));
+    const tick = async (now: number) => {
+      manager.update({ camera, boards, selected: 0, viewportHeight: 720, pixelRatio: 1.5, now });
+      await flush();
+    };
+
+    const overflowIfAllOriginal = illust.reduce((sum, item) => sum + estimateLodBytes(item.work, 'original'), 0);
+    expect(overflowIfAllOriginal).toBeGreaterThan(72 * 1024 * 1024);
+    manager.update({ camera, boards, selected: 0, viewportHeight: 720, pixelRatio: 1.5, now: 100 });
+    const pendingSnap = manager.snapshot(boards, 0);
+    expect(pendingSnap.slots[0].pending).toBe('original');
+    expect(pendingSnap.slots.some((slot, index) => index > 0 && slot.pending === 512)).toBe(true);
+    expect(manager.reservedBytes()).toBeLessThanOrEqual(72 * 1024 * 1024);
+    await flush();
+    for (let i = 0; i < 6; i++) await tick(140 + i * 40);
+    const requestsWhilePending = manager.loads.requests;
+    const pendingSignature = manager.snapshot(boards, 0).slots.map(slot => `${slot.lod}:${slot.pending}`).join('|');
+    expect(manager.reservedBytes()).toBeLessThanOrEqual(72 * 1024 * 1024);
+    for (let i = 0; i < 4; i++) await tick(400 + i * 40);
+    expect(manager.loads.requests).toBe(requestsWhilePending);
+    expect(manager.snapshot(boards, 0).slots.map(slot => `${slot.lod}:${slot.pending}`).join('|')).toBe(pendingSignature);
+
+    pending.splice(0).forEach(item => item.resolve(fakeImage(item.url)));
+    await flush();
+    await tick(500);
+    pending.splice(0).forEach(item => item.resolve(fakeImage(item.url)));
+    await flush();
+
+    const settled = manager.snapshot(boards, 0);
+    expect(settled.slots[0].lod).toBe('original');
+    expect(settled.estimatedBytes).toBeLessThanOrEqual(72 * 1024 * 1024);
+    const signature = settled.slots.map(slot => `${slot.lod}:${slot.pending}`).join('|');
+    const requestsAfterSettle = manager.loads.requests;
+    for (let i = 0; i < 8; i++) await tick(800 + i * 50);
+    const again = manager.snapshot(boards, 0);
+    expect(again.slots.map(slot => `${slot.lod}:${slot.pending}`).join('|')).toBe(signature);
+    expect(manager.loads.requests).toBe(requestsAfterSettle);
+    manager.dispose();
+  });
+
+  it('trims unused cache after apply and disposeSlot, and reports when live images alone exceed the cap', async () => {
+    const manager = new ArtworkTextureManager(WORKS, 'adaptive', 'https://example.test/', async url => ({
+      src: url, naturalWidth: 4000, naturalHeight: 4000,
+    }) as HTMLImageElement);
+    const first = manager.createTexture(0, 1.4);
+    const second = manager.createTexture(1, 1.4);
+    await flush();
+    const camera = new THREE.PerspectiveCamera(54, 1.5, 0.1, 800);
+    camera.position.set(0, 1.65, 5);
+    const boards = [boardWith(first, 0, 3.2), boardWith(second, 1.2, 3.2)];
+    manager.update({ camera, boards, selected: 0, viewportHeight: 720, pixelRatio: 1.5, now: 40 });
+    await flush();
+    manager.update({ camera, boards, selected: 0, viewportHeight: 720, pixelRatio: 1.5, now: 80 });
+    await flush();
+    const afterApply = manager.snapshot(boards, 0);
+    expect(afterApply.cacheLiveOverLimit).toBe(true);
+    expect(afterApply.cacheBytes).toBeGreaterThan(96 * 1024 * 1024);
+
+    manager.disposeSlot(second);
+    const afterDispose = manager.snapshot([boards[0]], 0);
+    expect(afterDispose.cacheEntries).toBeLessThan(afterApply.cacheEntries);
     manager.dispose();
   });
 

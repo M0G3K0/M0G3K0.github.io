@@ -59,6 +59,9 @@ export class WhiteboxEngine {
   private previousTime = 0;
   private elapsed = 0;
   private frames = 0;
+  private readonly onVisibility = () => {
+    this.perfMeter.noteVisibility(document.hidden, performance.now());
+  };
 
   constructor(private readonly container: HTMLElement, private readonly stats: HTMLElement, context: WebGL2RenderingContext, canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: true });
@@ -97,6 +100,7 @@ export class WhiteboxEngine {
     this.resize();
     this.setLayout('winding');
     this.resetView();
+    document.addEventListener('visibilitychange', this.onVisibility);
     this.renderer.setAnimationLoop((time) => this.render(time));
   }
 
@@ -369,7 +373,7 @@ export class WhiteboxEngine {
       drawCalls: this.renderer.info.render.calls,
       textures: this.renderer.info.memory.textures,
     });
-    if (measured && !measured.running) this.lastPerf = measured;
+    if (measured) this.lastPerf = measured;
     this.elapsed += delta;
     this.frames++;
     if (this.elapsed >= 0.5) {
@@ -446,6 +450,7 @@ export class WhiteboxEngine {
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);
+    document.removeEventListener('visibilitychange', this.onVisibility);
     this.cancelPerfMeasure('disposed');
     this.observer.disconnect();
     this.input.dispose();
