@@ -237,4 +237,80 @@ describe('Navigation', () => {
     expect(NAVIGATION.lookSensitivity).toBeCloseTo(0.0022 * 1.2, 6);
   });
 
+  it('keeps NEXT on the fixed 1.8s move during the tour-walk trial', () => {
+    const { camera, board, navigation } = setup();
+    const second = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    second.position.set(8, 1.25, 0); second.updateMatrixWorld();
+    navigation.setBoards([board, second]);
+    navigation.setMoveTrial('tour');
+    camera.position.set(0, 1.65, 6);
+    navigation.command({ type: 'focus', index: 0 });
+    for (let i = 0; i < 36; i++) navigation.update(0.05);
+    expect(navigation.isFocusSettled()).toBe(true);
+    navigation.command({ type: 'next' });
+    for (let i = 0; i < 36; i++) navigation.update(0.05);
+    expect(navigation.isFocusSettled()).toBe(true);
+    expect(navigation.isTransitioning()).toBe(false);
+  });
+
+  it('walks a tour hop along the path and turns to the work after arrival', () => {
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+    camera.position.set(0, 1.65, 8);
+    camera.lookAt(0, 1.25, 0);
+    const first = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    first.position.set(0, 1.25, 0); first.updateMatrixWorld();
+    const second = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    second.position.set(10, 1.25, 0); second.updateMatrixWorld();
+    const navigation = new Navigation(camera, [first, second]);
+    navigation.setMoveTrial('tour');
+    navigation.command({ type: 'focus', index: 0 });
+    for (let i = 0; i < 80; i++) navigation.update(0.05);
+    navigation.startTour();
+    // startTour focuses board 0 again; advance until the dwell sends the tour to board 1.
+    for (let i = 0; i < 200 && navigation.isTouring(); i++) {
+      navigation.update(0.05);
+      if (camera.position.x > 1 && navigation.isTransitioning()) break;
+    }
+    expect(navigation.isTouring()).toBe(true);
+    const start = camera.position.clone();
+    const facing = new THREE.Vector3();
+    let sawTravelFacing = false;
+    let arrived = false;
+    for (let i = 0; i < 400; i++) {
+      navigation.update(0.05);
+      camera.getWorldDirection(facing);
+      const moved = camera.position.distanceTo(start);
+      if (moved > 1.5 && navigation.isTransitioning() && facing.x > 0.55) sawTravelFacing = true;
+      if (!navigation.isTransitioning()) { arrived = true; break; }
+    }
+    expect(sawTravelFacing).toBe(true);
+    expect(arrived).toBe(true);
+    camera.getWorldDirection(facing);
+    expect(facing.z).toBeLessThan(-0.7);
+    expect(navigation.isFocusSettled()).toBe(true);
+  });
+
+  it('cancels a tour walk and still dwells before the next work', () => {
+    const { camera, board, navigation } = setup();
+    const second = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    second.position.set(6, 1.25, 0); second.updateMatrixWorld();
+    navigation.setBoards([board, second]);
+    navigation.setMoveTrial('tour');
+    navigation.startTour();
+    navigation.update(0.05);
+    navigation.command({ type: 'look', x: 4, y: 0 });
+    expect(navigation.isTouring()).toBe(false);
+    expect(navigation.isTransitioning()).toBe(false);
+
+    navigation.startTour();
+    for (let i = 0; i < 240 && !navigation.isFocusSettled(); i++) navigation.update(0.05);
+    expect(navigation.isFocusSettled()).toBe(true);
+    const parked = camera.position.x;
+    for (let i = 0; i < 40; i++) navigation.update(0.05);
+    expect(camera.position.x).toBeCloseTo(parked, 2);
+    expect(navigation.isTouring()).toBe(true);
+    for (let i = 0; i < 220; i++) navigation.update(0.05);
+    expect(camera.position.x).toBeGreaterThan(parked + 3);
+  });
+
 });

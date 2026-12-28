@@ -1,6 +1,17 @@
 import * as THREE from 'three';
 import { findPath, safeMove } from './pathfinding';
 import { focusWithNeighbors } from './focus-position';
+import {
+  WALK_TRIAL,
+  planWalk,
+  shortestYaw,
+  smoothstep,
+  usesWalkMove,
+  walkDistanceAt,
+  walkTurnDuration,
+  type MoveTrial,
+  type WalkPlan,
+} from './move-trial';
 
 // Step 2 の操作検証用。実機で触って調整する値。
 export const NAVIGATION = {
@@ -25,7 +36,12 @@ export class Navigation {
   private pitch = 0;
   // カメラの選択状態のみ。動画再生状態は Step 7 で別に管理する。
   private selected = -1;
-  private transition?: { points: THREE.Vector3[]; lengths: number[]; total: number; fromYaw: number; fromPitch: number; yaw: number; pitch: number; elapsed: number };
+  private transition?: {
+    points: THREE.Vector3[]; lengths: number[]; total: number;
+    fromYaw: number; fromPitch: number; yaw: number; pitch: number; elapsed: number;
+    walk?: WalkPlan; arriveYaw: number; turnDuration: number;
+  };
+  private moveTrial: MoveTrial = 'fixed';
   private focused = false;
   isFocusSettled(): boolean { return this.focused && !this.transition && this.selected >= 0; }
   isTransitioning(): boolean { return !!this.transition; }
@@ -35,6 +51,8 @@ export class Navigation {
   private onSelectionChange: (index: number) => void = () => {};
   private onTourChange: (active: boolean) => void = () => {};
 
+  setMoveTrial(trial: MoveTrial): void { this.moveTrial = trial; }
+  getMoveTrial(): MoveTrial { return this.moveTrial; }
   setSelectionListener(listener: (index: number) => void): void { this.onSelectionChange = listener; }
   setTourListener(listener: (active: boolean) => void): void { this.onTourChange = listener; }
   isTouring(): boolean { return this.touring; }
@@ -124,8 +142,36 @@ export class Navigation {
   private startPath(path: THREE.Vector3[], yaw: number, pitch: number): void {
     const points = [this.camera.position.clone(), ...path.map(p => p.clone())];
     const lengths = points.slice(1).map((p, i) => p.distanceTo(points[i]));
+    const total = lengths.reduce((a, b) => a + b, 0);
     this.path = [];
-    this.transition = { points, lengths, total: lengths.reduce((a, b) => a + b, 0), fromYaw: this.yaw, fromPitch: this.pitch, yaw, pitch, elapsed: 0 };
+    const walk = usesWalkMove(this.moveTrial, this.touring) ? planWalk(total) : undefined;
+    const arriveYaw = walk ? this.travelYaw(points, lengths, Math.max(0, total - 1e-4)) : yaw;
+    const turnDuration = walk ? walkTurnDuration(shortestYaw(arriveYaw, yaw) - arriveYaw) : 0;
+    this.transition = {
+      points, lengths, total, fromYaw: this.yaw, fromPitch: this.pitch, yaw, pitch, elapsed: 0,
+      walk, arriveYaw, turnDuration,
+    };
+  }
+
+  private travelYaw(points: THREE.Vector3[], lengths: number[], distance: number): number {
+    let segment = 0;
+    let remain = distance;
+    while (segment < lengths.length - 1 && remain > lengths[segment]) remain -= lengths[segment++];
+    const from = points[segment];
+    const to = points[Math.min(segment + 1, points.length - 1)];
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    if (dx * dx + dz * dz < 1e-8) return this.yaw;
+    return Math.atan2(-dx, -dz);
+  }
+
+  private placeAlong(points: THREE.Vector3[], lengths: number[], distance: number): void {
+    let segment = 0;
+    let remain = distance;
+    while (segment < lengths.length - 1 && remain > lengths[segment]) remain -= lengths[segment++];
+    const length = lengths[segment] ?? 0;
+    const next = points[Math.min(segment + 1, points.length - 1)];
+    this.camera.position.copy(points[segment]).lerp(next, length > 0 ? Math.min(1, remain / length) : 1);
   }
 
   update(delta: number): void {
@@ -133,16 +179,31 @@ export class Navigation {
     if (this.transition) {
       const t = this.transition;
       t.elapsed += dt;
-      const progress = Math.min(t.elapsed / NAVIGATION.focusDuration, 1);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      let distance = eased * t.total;
-      let segment = 0;
-      while (segment < t.lengths.length - 1 && distance > t.lengths[segment]) distance -= t.lengths[segment++];
-      const length = t.lengths[segment];
-      this.camera.position.copy(t.points[segment]).lerp(t.points[segment + 1], length > 0 ? Math.min(1, distance / length) : 1);
-      this.yaw = THREE.MathUtils.lerp(t.fromYaw, t.yaw, eased);
-      this.pitch = THREE.MathUtils.lerp(t.fromPitch, t.pitch, eased);
-      if (progress === 1) this.transition = undefined;
+      if (t.walk) {
+        if (t.elapsed < t.walk.travelDuration) {
+          const distance = walkDistanceAt(t.elapsed, t.walk);
+          this.placeAlong(t.points, t.lengths, distance);
+          const travelYaw = this.travelYaw(t.points, t.lengths, distance);
+          const align = smoothstep(t.elapsed / Math.min(WALK_TRIAL.alignTime, Math.max(t.walk.travelDuration, 1e-3)));
+          if (align < 1) this.yaw = THREE.MathUtils.lerp(t.fromYaw, shortestYaw(t.fromYaw, travelYaw), align);
+          else this.yaw = shortestYaw(this.yaw, travelYaw);
+          this.pitch = THREE.MathUtils.lerp(t.fromPitch, 0, align);
+        } else {
+          this.camera.position.copy(t.points[t.points.length - 1]);
+          const turn = t.turnDuration <= 0 ? 1 : smoothstep((t.elapsed - t.walk.travelDuration) / t.turnDuration);
+          const targetYaw = shortestYaw(t.arriveYaw, t.yaw);
+          this.yaw = THREE.MathUtils.lerp(t.arriveYaw, targetYaw, turn);
+          this.pitch = THREE.MathUtils.lerp(0, t.pitch, turn);
+        }
+        if (t.elapsed >= t.walk.travelDuration + t.turnDuration) this.transition = undefined;
+      } else {
+        const progress = Math.min(t.elapsed / NAVIGATION.focusDuration, 1);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        this.placeAlong(t.points, t.lengths, eased * t.total);
+        this.yaw = THREE.MathUtils.lerp(t.fromYaw, t.yaw, eased);
+        this.pitch = THREE.MathUtils.lerp(t.fromPitch, t.pitch, eased);
+        if (progress === 1) this.transition = undefined;
+      }
     } else if (!this.focused) {
       const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
