@@ -1,4 +1,4 @@
-import { AfterViewInit, Component, ElementRef, OnDestroy, signal, ViewChild } from '@angular/core';
+import { afterNextRender, AfterViewInit, Component, ElementRef, inject, Injector, OnDestroy, signal, ViewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { LAYOUTS, LayoutName } from './layouts';
 import { Quality } from './environment';
@@ -6,7 +6,7 @@ import { WhiteboxEngine } from './whitebox-engine';
 import { EdgeFinish } from './board-finish';
 import { selectedIndexLabel } from './hud-index';
 import { hudTrialClass, parseHudTrial, type HudTrial } from './hud-trial';
-import { canShowPlayAffordance, initialVideoUiState, isVideoViewing, parseVideoTrial, reduceVideoUi, VIDEO_MOCK_NOTE, type VideoTrial, type VideoUiState } from './video-ui';
+import { canShowPlayAffordance, initialVideoUiState, isVideoViewing, parseVideoTrial, reduceVideoUi, VIDEO_MOCK_NOTE, videoFocusSelector, type VideoTrial, type VideoUiState } from './video-ui';
 import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from './video-projection';
 
 @Component({
@@ -47,8 +47,8 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
                 <button type="button" class="zoom-access" (click)="openZoom()" aria-label="Enlarge image">ZOOM</button>
               }
               @if (!position()) {
-                <button type="button" class="pill" (click)="touring() ? stopTour() : startTour()"><span class="hud-label">{{ touring() ? '■ STOP' : '▶ TOUR' }}</span></button>
-                <button type="button" class="pill" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()"><span class="hud-label">ABOUT</span></button>
+                <button type="button" class="pill tour" (click)="touring() ? stopTour() : startTour()"><span class="hud-label">{{ touring() ? '■ STOP' : '▶ TOUR' }}</span></button>
+                <button type="button" class="pill about" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()"><span class="hud-label">ABOUT</span></button>
               }
             </div>
           </nav>
@@ -63,7 +63,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
         }
         @if (videoViewing()) {
           <div class="video-stage" role="dialog" aria-modal="true" aria-label="動画の視聴面">
-            <button type="button" class="video-dim" (click)="closeVideoMock()" aria-label="視聴面を閉じる"></button>
+            <button type="button" class="video-dim" tabindex="-1" (click)="closeVideoMock()" aria-label="視聴面を閉じる"></button>
             <p class="video-mock-note">{{ videoMockNote }}</p>
             <button #videoClose type="button" class="video-close" (click)="closeVideoMock()">閉じる</button>
             <div class="video-player" [style.left.px]="playerRect().left" [style.top.px]="playerRect().top" [style.width.px]="playerRect().width" [style.height.px]="playerRect().height">
@@ -207,6 +207,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   ];
   private timer?: ReturnType<typeof setTimeout>;
   private readonly activity = new AbortController();
+  private readonly injector = inject(Injector);
   private engine?: WhiteboxEngine;
 
   ngAfterViewInit(): void {
@@ -230,6 +231,11 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     window.addEventListener('keydown', event => {
       this.engage();
       if (event.key === 'Escape' && this.videoViewing()) { this.closeVideoMock(); return; }
+      if (event.key === 'Tab' && this.videoViewing()) {
+        event.preventDefault();
+        this.focusVideoControl(videoFocusSelector(true));
+        return;
+      }
       if (event.key === 'Escape' && this.zoomUrl()) this.closeZoom();
       if (event.key === 'Enter' && this.position() && !this.zoomUrl() && !this.videoViewing()) {
         if (event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|BUTTON|A|SELECT)$/.test(event.target.tagName)) return;
@@ -289,13 +295,19 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.videoOpener = event?.currentTarget instanceof HTMLElement ? event.currentTarget : this.videoPlay?.nativeElement;
     this.engine?.setPaused(true);
     this.layoutVideoSurface();
-    queueMicrotask(() => this.videoClose?.nativeElement.focus());
+    this.focusVideoControl(videoFocusSelector(true));
   }
   closeVideoMock(): void {
     if (!this.videoViewing()) return;
     this.videoState.set(reduceVideoUi(this.videoState(), { type: 'close' }));
     this.engine?.setPaused(false);
-    queueMicrotask(() => (this.videoPlay?.nativeElement ?? this.videoOpener)?.focus());
+    this.focusVideoControl(videoFocusSelector(false));
+  }
+  private focusVideoControl(selector: '.video-close' | '.video-play'): void {
+    afterNextRender(() => {
+      const node = this.container.nativeElement.querySelector(selector);
+      if (node instanceof HTMLElement) node.focus();
+    }, { injector: this.injector });
   }
   dismissVideoMock(): void {
     if (this.videoState().phase === 'off' || this.videoState().phase === 'idle') return;

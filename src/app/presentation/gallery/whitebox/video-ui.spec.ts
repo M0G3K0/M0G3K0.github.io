@@ -5,6 +5,7 @@ import {
   isVideoViewing,
   parseVideoTrial,
   reduceVideoUi,
+  videoFocusSelector,
   type VideoSyncInput,
 } from './video-ui';
 import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, rectFromNdcCorners, rectsOverlap } from './video-projection';
@@ -53,6 +54,8 @@ describe('video trial', () => {
     expect(isVideoViewing(state)).toBe(true);
     state = reduceVideoUi(state, { type: 'close' });
     expect(state).toEqual({ phase: 'ready', workIndex: 5 });
+    expect(videoFocusSelector(true)).toBe('.video-close');
+    expect(videoFocusSelector(false)).toBe('.video-play');
   });
 
   it('dismisses viewing on back, next, tour, leave, or hide', () => {

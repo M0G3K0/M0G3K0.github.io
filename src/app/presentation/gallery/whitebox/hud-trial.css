@@ -31,21 +31,38 @@
   -webkit-backdrop-filter: none;
 }
 
+.hud.hud-trial-bracket .row.primary { gap: 12px; }
+
 .hud.hud-trial-bracket .hud-label {
   display: inline-flex;
   align-items: center;
   min-height: 28px;
   padding: 0 2px;
-  background: rgba(245, 249, 250, 0.58);
-  box-shadow: 0 0 0 6px rgba(245, 249, 250, 0.58);
+  background: transparent;
+  box-shadow: none;
+  /* 四角い白下地は置かず、作品と重なるときだけ文字の縁で局所的に読む。 */
+  text-shadow:
+    0 0 1px rgba(245, 249, 250, 0.95),
+    0 0 5px rgba(245, 249, 250, 0.72);
 }
 
 .hud.hud-trial-bracket .hud-label::before { content: "["; margin-right: 0.28em; }
 .hud.hud-trial-bracket .hud-label::after { content: "]"; margin-left: 0.28em; }
 
+.hud.hud-trial-bracket button.tour .hud-label {
+  color: #122028;
+  font-weight: 650;
+}
+
+.hud.hud-trial-bracket button.about .hud-label {
+  color: rgba(29, 48, 57, 0.74);
+  font-weight: 450;
+}
+
 .hud.hud-trial-bracket button.pill:hover .hud-label {
-  background: rgba(245, 249, 250, 0.8);
-  box-shadow: 0 0 0 6px rgba(245, 249, 250, 0.8);
+  color: #122028;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
 .hud.hud-trial-frame .hud-label,

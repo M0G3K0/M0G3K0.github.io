@@ -68,5 +68,10 @@ export function isVideoViewing(state: VideoUiState): boolean {
   return state.phase === 'viewing';
 }
 
+/** 視聴面を開いたら閉じるへ、閉じたら再生操作へ focus を戻す。 */
+export function videoFocusSelector(viewing: boolean): '.video-close' | '.video-play' {
+  return viewing ? '.video-close' : '.video-play';
+}
+
 /** 試作 mock は静止ポスターか無地だけ。外部動画・音源は扱わない。 */
 export const VIDEO_MOCK_NOTE = 'MOCK · 非再生 · 実再生未検証';
