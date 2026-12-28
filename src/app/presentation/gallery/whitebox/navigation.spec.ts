@@ -210,6 +210,23 @@ describe('Navigation', () => {
     expect(navigation.isTouring()).toBe(false);
     expect(camera.position.x).toBeCloseTo(6, 1);
   });
+  it('tries the other face when the clear tour has a blocked portrait viewing point', () => {
+    const { camera, board, navigation } = setup(1.5, 0.46, 70);
+    const blocker = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    blocker.position.copy(focusPosition(camera, board, 0.58, 0.70)).setY(1.25);
+    blocker.updateMatrixWorld();
+    navigation.setBoards([board, blocker]);
+    navigation.command({ type: 'focus', index: 0 });
+    expect(navigation.isTransitioning()).toBe(false);
+
+    navigation.setFocusFaceFallback(true);
+    navigation.startTour(0, 'last', true);
+    for (let i = 0; i < 40; i++) navigation.update(0.05);
+    expect(navigation.isFocusSettled()).toBe(true);
+    expect(navigation.isTouring()).toBe(true);
+    expect(camera.position.z).toBeLessThan(0);
+  });
+
   it('keeps the settled work selected when the clear tour stops', () => {
     const { navigation } = setup();
     navigation.startTour(0, 'last', true);

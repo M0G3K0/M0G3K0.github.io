@@ -104,6 +104,7 @@ export class WhiteboxEngine {
     this.scene.updateMatrixWorld(true);
     this.activeBoards = [...this.boards];
     this.navigation = new Navigation(this.camera, this.activeBoards);
+    this.navigation.setFocusFaceFallback(this.uiState === 'clear');
     this.input = new NavigationInput(canvas, command => this.command(command), (x, y) => this.pick(x, y));
     Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none' });
     this.container.appendChild(canvas);
@@ -287,6 +288,7 @@ export class WhiteboxEngine {
   getTourEnd(): TourEndTrial { return this.tourEnd; }
   setUiState(trial: UiStateTrial): void {
     this.uiState = trial;
+    this.navigation.setFocusFaceFallback(trial === 'clear');
     this.retreatContext = undefined;
     this.backTrial = parseBackTrial(true, trial, new URLSearchParams(window.location.search).get('back'));
     this.tourEnd = parseTourEndTrial(true, trial, new URLSearchParams(window.location.search).get('tourEnd'));

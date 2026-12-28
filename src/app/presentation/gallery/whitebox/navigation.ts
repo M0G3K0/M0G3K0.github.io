@@ -29,6 +29,7 @@ export class Navigation {
   private selected = -1;
   private transition?: { points: THREE.Vector3[]; lengths: number[]; total: number; fromYaw: number; fromPitch: number; yaw: number; pitch: number; elapsed: number };
   private focused = false;
+  private allowOtherFocusFace = false;
   isFocusSettled(): boolean { return this.focused && !this.transition && this.selected >= 0; }
   isTransitioning(): boolean { return !!this.transition; }
   private path: THREE.Vector3[] = [];
@@ -43,6 +44,7 @@ export class Navigation {
   setSelectionListener(listener: (index: number) => void): void { this.onSelectionChange = listener; }
   setTourListener(listener: (active: boolean) => void): void { this.onTourChange = listener; }
   isTouring(): boolean { return this.touring; }
+  setFocusFaceFallback(enabled: boolean): void { this.allowOtherFocusFace = enabled; }
   setBoards(boards: THREE.Mesh[]): void {
     this.boards = boards;
     this.selected = -1;
@@ -119,13 +121,22 @@ export class Navigation {
     this.focused = true;
     this.velocity.set(0, 0, 0);
     const center = board.getWorldPosition(new THREE.Vector3());
-    const to = focusWithNeighbors(this.camera, this.boards, index);
+    let to = focusWithNeighbors(this.camera, this.boards, index);
+    let path = findPath(this.camera.position, to, this.boards);
+    // Portrait framing can put the preferred viewing point inside a different board.
+    if (this.allowOtherFocusFace && !this.reachesFocus(path, to)) {
+      to = focusWithNeighbors(this.camera, this.boards, index, true);
+      path = findPath(this.camera.position, to, this.boards);
+    }
     const direction = center.clone().sub(to).normalize();
     let targetYaw = Math.atan2(-direction.x, -direction.z);
     targetYaw = this.yaw + THREE.MathUtils.euclideanModulo(targetYaw - this.yaw + Math.PI, 2 * Math.PI) - Math.PI;
-    const path = findPath(this.camera.position, to, this.boards);
-    if (!path || path[path.length - 1].distanceTo(to) > 0.15) { this.selected = -1; this.transition = undefined; this.path = []; this.focused = false; this.onSelectionChange(-1); this.stopTour(); return; }
+    if (!this.reachesFocus(path, to)) { this.selected = -1; this.transition = undefined; this.path = []; this.focused = false; this.onSelectionChange(-1); this.stopTour(); return; }
     this.startPath(path, targetYaw, Math.asin(direction.y));
+  }
+
+  private reachesFocus(path: THREE.Vector3[] | null, target: THREE.Vector3): path is THREE.Vector3[] {
+    return !!path?.length && path[path.length - 1].distanceTo(target) <= 0.15;
   }
 
   private walk(position: THREE.Vector3): void {
