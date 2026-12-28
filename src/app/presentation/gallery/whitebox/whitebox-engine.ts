@@ -16,6 +16,7 @@ import { parseLodTrial, posterUrl, type LodTrial } from './artwork-lod';
 import { parseBackTrial, parseTourEndTrial, parseUiStateTrial, type BackTrial, type TourEndTrial, type UiStateTrial } from './ui-state-trial';
 import { findPath } from './pathfinding';
 import { retreatPosition } from './retreat-position';
+import { mapHeadingAngle } from './map-draw';
 import { ArtworkTextureManager, type ArtworkLodSnapshot } from './artwork-textures';
 import { PerfMeter, type PerfSnapshot } from './perf-meter';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
@@ -533,6 +534,26 @@ export class WhiteboxEngine {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.strokeStyle = ctx.fillStyle = '#222222';
     ctx.lineWidth = 1;
+    if (this.uiState === 'clear') {
+      points.forEach((p, i) => {
+        ctx.beginPath();
+        ctx.arc(x(p.x), y(p.z), i === this.selected ? 5 : 2, 0, Math.PI * 2);
+        if (i === this.selected) { ctx.lineWidth = 1.6; ctx.stroke(); ctx.lineWidth = 1; }
+        else ctx.fill();
+      });
+      const heading = mapHeadingAngle(this.camera.rotation.y);
+      ctx.save();
+      ctx.translate(x(this.camera.position.x), y(this.camera.position.z));
+      ctx.rotate(heading);
+      ctx.beginPath();
+      ctx.moveTo(6.2, 0);
+      ctx.lineTo(-4.2, 3.6);
+      ctx.lineTo(-4.2, -3.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
     points.forEach((p, i) => {
       ctx.beginPath(); ctx.arc(x(p.x), y(p.z), i === this.selected ? 4 : 2, 0, Math.PI * 2);
       if (i === this.selected) ctx.stroke(); else ctx.fill();

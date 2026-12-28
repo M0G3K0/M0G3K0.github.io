@@ -9,6 +9,7 @@ import { isUsableMoviePoster, LOD_TRIALS, nextMoviePosterFallback, type LodTrial
 import type { PerfSnapshot } from './perf-meter';
 import { hudTrialClass, parseHudTrial, type HudTrial } from './hud-trial';
 import { parseBackTrial, parseTourEndTrial, parseUiStateTrial, parseZoomHint, type BackTrial, type TourEndTrial, type UiStateTrial } from './ui-state-trial';
+import { mapAriaLabel } from './map-draw';
 import { canShowPlayAffordance, initialVideoUiState, isVideoViewing, parseVideoTrial, reduceVideoUi, VIDEO_MOCK_NOTE, videoFocusSelector, type VideoTrial, type VideoUiState } from './video-ui';
 import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from './video-projection';
 
@@ -26,7 +27,12 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
             <div class="wordmark"><span>MGK</span><span class="wordmark-rest">// PORTFOLIO</span></div>
             @if (position()) { <button type="button" class="pill back" (click)="command('release')"><span class="hud-label">← BACK</span></button> }
           </header>
-          <div class="map-wrap"><canvas #map width="100" height="100" aria-label="ミニマップ。点は作品、円は現在地"></canvas></div>
+          <div class="map-wrap">
+            <canvas #map width="100" height="100" [attr.aria-label]="mapLabel()"></canvas>
+            @if (uiState() === 'clear') {
+              <p class="map-legend" aria-hidden="true"><span class="here"></span><span class="pick"></span><span class="work"></span></p>
+            }
+          </div>
           @if (profileOpen()) {
             <section class="profile" aria-label="プロフィール">
               <img src="img/icon.png" alt="MGKのアイコン">
@@ -145,6 +151,11 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .wordmark-rest { font-size:11px; font-weight:600; color:rgba(29,48,57,.58); letter-spacing:.08em; }
     .back { margin-left:0; }
     .map-wrap { position:absolute; top:20px; right:24px; } .map-wrap canvas { display:block; width:80px; height:80px; }
+    .map-legend { display:flex; justify-content:flex-end; gap:7px; margin:4px 0 0; }
+    .map-legend span { display:block; width:8px; height:8px; }
+    .map-legend .here { width:0; height:0; border-top:4px solid transparent; border-bottom:4px solid transparent; border-left:8px solid #222; }
+    .map-legend .pick { border:1.5px solid #222; border-radius:50%; box-sizing:border-box; }
+    .map-legend .work { width:5px; height:5px; margin-top:1.5px; border-radius:50%; background:#222; }
     .profile { position:absolute; right:24px; top:112px; display:flex; gap:12px; width:min(300px,calc(100% - 48px)); padding:12px; border-left:1px solid currentColor; background:var(--surface); font-size:12px; }
     .profile img { width:48px; height:48px; object-fit:cover; border-radius:50%; }
     .profile p { margin:5px 0 8px; } .profile a { color:inherit; margin-right:12px; }
@@ -175,7 +186,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .hud.zoom-open { opacity:0 !important; visibility:hidden; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
     .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
-    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .profile { right:16px; top:80px; } }
+    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .map-legend { gap:5px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .profile { right:16px; top:80px; } }
   `,
 })
 export class Whitebox implements AfterViewInit, OnDestroy {
@@ -231,6 +242,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   showCenterPlay(): boolean { return this.videoTrial() === 'center' && canShowPlayAffordance(this.videoState()) && !this.videoViewing(); }
   showNavPlay(): boolean { return this.videoTrial() === 'nav' && canShowPlayAffordance(this.videoState()) && !this.videoViewing(); }
   indexLabel(): string | null { return selectedIndexLabel(this.position(), this.total()); }
+  mapLabel(): string { return mapAriaLabel(this.uiState() === 'clear'); }
   readonly edgeFinish = signal<EdgeFinish>(this.debug && new URLSearchParams(window.location.search).get('edges') === 'matte' ? 'matte' : 'glass');
   readonly layouts = [{ key: 'winding' as const, label: 'S: 奥行き' }, ...(Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }))];
   readonly spaceTrial = signal('current');
