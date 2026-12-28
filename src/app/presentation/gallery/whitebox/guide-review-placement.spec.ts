@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guideReviewDelay, guideSlot } from './guide-review-placement';
+import { guideFollowSlot, guideReviewDelay, guideSlot } from './guide-review-placement';
 
 describe('red panda review', () => {
   it('requires both explicit debug and one of the three review values', () => {
@@ -23,5 +23,13 @@ describe('red panda review', () => {
     const art = { left: 25, top: 240, width: 270, height: 200 };
     const hud = { left: 205, top: 160, width: 103, height: 80 };
     expect(guideSlot('peek', { width: 320, height: 693 }, [art, hud], art)).toBeUndefined();
+  });
+
+  it('will not target a blocked follow position', () => {
+    const view = { width: 320, height: 693 };
+    const initial = guideFollowSlot(view, [])!;
+    const alternate = guideFollowSlot(view, [initial])!;
+    expect(alternate.top).not.toBe(initial.top);
+    expect(guideFollowSlot(view, [{ left: 0, top: 0, ...view }])).toBeUndefined();
   });
 });

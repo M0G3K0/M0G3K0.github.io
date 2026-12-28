@@ -40,3 +40,13 @@ export function overlaps(a: ScreenRect, b: ScreenRect, padding: number): boolean
   return a.left < b.left + b.width + padding && a.left + a.width + padding > b.left
     && a.top < b.top + b.height + padding && a.top + a.height + padding > b.top;
 }
+
+/** Give a drifting companion room to lag before leaving the edge of the view. */
+export function guideFollowSlot(view: ViewportSize, obstacles: ScreenRect[]): ScreenRect | undefined {
+  const size = Math.min(112, Math.max(64, view.width * 0.19));
+  return [0.81, 0.72, 0.88].flatMap(x => [0.37, 0.50, 0.29, 0.61, 0.72].map(y => ({
+    left: view.width * x - size / 2, top: view.height * y - size / 2, width: size, height: size,
+  }))).find(rect => rect.left >= 12 && rect.left + size < view.width - 12
+    && rect.top >= 12 && rect.top + size < view.height - 12
+    && !obstacles.some(obstacle => overlaps(rect, obstacle, 8)));
+}

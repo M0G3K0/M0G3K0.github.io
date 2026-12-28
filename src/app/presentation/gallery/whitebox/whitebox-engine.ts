@@ -522,6 +522,8 @@ export class WhiteboxEngine {
       const work = artwork?.userData['workIndex'];
       this.guideReview.update(delta, {
         blocked: this.paused || document.hidden || this.navigation.isTouring() || this.navigation.isTransitioning(),
+        manualWalk: this.navigation.isManualWalking() && !this.navigation.isTouring(),
+        paused: this.paused || document.hidden,
         artwork,
         eligibleWork: work === 0 || work === 7 ? work : -1,
         boards: this.activeBoards,

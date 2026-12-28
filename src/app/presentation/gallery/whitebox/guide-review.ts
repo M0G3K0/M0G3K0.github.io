@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GuideFollow } from './guide-follow';
 import { boardDimensions } from './board-dimensions';
-import { guideSlot, overlaps, type GuidePhase, type PeekDelay } from './guide-review-placement';
+import { guideFollowSlot, guideSlot, overlaps, type GuidePhase, type PeekDelay } from './guide-review-placement';
 import { coveredOverlap, guidePathFraction, makeGuidePath, type GuidePath, type guideReviewOptions } from './guide-review-motion';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
 
 interface GuideFrame {
   blocked: boolean;
+  paused: boolean;
+  manualWalk: boolean;
   artwork: THREE.Mesh | undefined;
   eligibleWork: number;
   boards: THREE.Mesh[];
@@ -16,6 +19,10 @@ const HUD_OBSTACLES = '.hud-header, .map-wrap, .controls, .index, .work-info, .p
 
 export class GuideReview {
   private readonly root = new THREE.Group();
+  private readonly follow = new GuideFollow();
+  private wingAmplitude = 0.18;
+  private readonly followRotation = new THREE.Quaternion();
+  private readonly wings: { bone: THREE.Object3D; rest: THREE.Quaternion; side: number }[] = [];
   private readonly clip = new THREE.Plane();
   private readonly previousPosition = new THREE.Vector3();
   private readonly previousRotation = new THREE.Quaternion();
@@ -97,6 +104,10 @@ export class GuideReview {
       this.model.scale.multiplyScalar(scale);
       this.root.add(this.model);
       this.bounds.setFromObject(this.root);
+      for (const [name, side] of [['wing_L', 1], ['wing_R', -1]] as const) {
+        const bone = this.model.getObjectByName(name);
+        if (bone) this.wings.push({ bone, rest: bone.quaternion.clone(), side });
+      }
       this.mixer = new THREE.AnimationMixer(this.model);
       const wave = THREE.AnimationClip.findByName(gltf.animations, 'wave');
       if (wave) this.wave = this.mixer.clipAction(wave).setLoop(THREE.LoopOnce, 1);
@@ -119,21 +130,24 @@ export class GuideReview {
     const dt = Math.min(delta, 0.1);
     this.elapsed += dt;
     const moved = this.initialized && this.camera.position.distanceTo(this.previousPosition) > 0.10 * dt;
-    const turned = this.initialized && this.camera.quaternion.angleTo(this.previousRotation) > 0.10 * dt;
+    const angularSpeed = this.initialized && dt > 0
+      ? this.camera.quaternion.angleTo(this.previousRotation) / dt : 0;
+    const turned = angularSpeed > 0.10;
+    const blocked = frame.blocked && !(this.options.continuous && frame.manualWalk && !frame.paused);
     this.previousPosition.copy(this.camera.position);
     this.previousRotation.copy(this.camera.quaternion);
     this.initialized = true;
-    if (!frame.blocked && !frame.artwork && moved) this.explored = true;
+    if (!blocked && !frame.artwork && moved) this.explored = true;
     if (turned) this.turned = true;
-    if (moved || turned || frame.blocked) this.dismissHint();
-    if (frame.blocked || moved || turned || frame.eligibleWork !== this.focusedWork) {
+    if (moved || turned || blocked) this.dismissHint();
+    if (blocked || moved || turned || frame.eligibleWork !== this.focusedWork) {
       this.quiet = 0;
       this.peekUntil = 0;
     } else {
       this.quiet += dt;
     }
     this.focusedWork = frame.eligibleWork;
-    if (!this.model || frame.blocked || moved || turned) { this.hide(); return; }
+    if (!this.model || blocked || (!this.options.continuous && (moved || turned))) { this.hide(); return; }
 
     const phase = this.desiredPhase(frame);
     if (!phase) { this.hide(); return; }
@@ -144,6 +158,7 @@ export class GuideReview {
     this.camera.updateMatrixWorld();
     const artwork = frame.artwork ? this.boardRect(frame.artwork, width, height) : undefined;
     const worldMotion = this.options.world && phase !== 'entrance';
+    const continuous = this.options.continuous && phase === 'follow';
     const obstacles = frame.boards.flatMap(board => {
       if (worldMotion && phase === 'peek' && board === frame.artwork) return [];
       if (worldMotion && board.userData['fadeOpacity'] < 0.08) return [];
@@ -158,7 +173,12 @@ export class GuideReview {
       const rect = el.getBoundingClientRect();
       obstacles.push({ left: rect.left - origin.left, top: rect.top - origin.top, width: rect.width, height: rect.height });
     }
-    const slot = guideSlot(phase === 'peek' && worldMotion ? 'follow' : phase, { width, height }, obstacles, artwork);
+    const slot = continuous ? guideFollowSlot({ width, height }, obstacles)
+      : guideSlot(phase === 'peek' && worldMotion ? 'follow' : phase, { width, height }, obstacles, artwork);
+    if (continuous) {
+      this.updateFollow(dt, angularSpeed, moved, slot, frame.boards, obstacles.slice(artworkCount), width, height);
+      return;
+    }
     if (worldMotion) {
       if (phase === 'peek' && (!frame.artwork || frame.artwork.userData['fadeOpacity'] < 0.99)) {
         this.hide();
@@ -178,6 +198,7 @@ export class GuideReview {
     } else if (!slot) { this.hide(); return; }
 
     if (phase !== this.phase) {
+      for (const { bone, rest } of this.wings) bone.quaternion.copy(rest);
       this.phase = phase;
       this.phaseTime = 0;
       if (phase === 'entrance' && !this.waved) {
@@ -219,6 +240,10 @@ export class GuideReview {
     this.root.rotateY(phase === 'peek' ? -0.27 : -0.14);
     const scale = slot.width * worldPerPixel * 0.72;
     this.root.scale.setScalar(scale);
+    if (phase === 'entrance' && this.options.continuous) {
+      this.follow.seed(position);
+      this.followRotation.copy(this.root.quaternion);
+    }
     this.clip.setFromNormalAndCoplanarPoint(
       new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion),
       position.clone().addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion), -scale * 0.26),
@@ -247,6 +272,73 @@ export class GuideReview {
     }
   }
 
+  private updateFollow(
+    dt: number, angularSpeed: number, moving: boolean, slot: ScreenRect | undefined,
+    boards: THREE.Mesh[], hud: ScreenRect[], width: number, height: number,
+  ): void {
+    this.phase = 'follow';
+    this.label.hidden = true;
+    const target = makeGuidePath(undefined, slot, this.camera, width, height, this.bounds);
+    if (!this.follow.seeded) {
+      if (!target) { this.hide(); return; }
+      // A first appearance may enter from the side. Subsequent movements retain this position.
+      this.follow.seed(target.from);
+      this.followRotation.copy(target.rotation);
+    }
+    const movement = this.follow.update(target?.to, dt, angularSpeed);
+    const t = this.elapsed;
+    this.root.position.copy(this.follow.position);
+    this.root.position.y += Math.sin(t * 4.4) * 0.055;
+    const facing = this.camera.position.clone().sub(this.root.position);
+    const yaw = Math.atan2(facing.x, facing.z);
+    const orientation = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.sin(t * 4.4) * 0.09, yaw, 0));
+    this.followRotation.slerp(orientation, 1 - Math.exp(-4 * dt));
+    this.root.quaternion.copy(this.followRotation);
+    const scale = Math.min(112, Math.max(64, width * 0.19)) / height
+      * 2 * 4.2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 0.68;
+    this.root.scale.setScalar(scale);
+    this.wave?.stop();
+    this.wingAmplitude = THREE.MathUtils.damp(this.wingAmplitude, moving || movement === 'drift' ? 0.32 : 0.17, 4, dt);
+    for (const { bone, rest, side } of this.wings) {
+      const flap = Math.sin(t * 9) * this.wingAmplitude;
+      bone.quaternion.copy(rest).multiply(new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(0, side * flap, side * flap * 0.52),
+      ));
+    }
+    const reason = this.followMask(boards, hud, width, height);
+    this.root.visible = reason === 'clear' || reason === 'offscreen';
+    this.container.dataset['guideReviewState'] = this.root.visible ? 'follow' : 'hidden';
+    this.container.dataset['guideFollowState'] = movement;
+    this.container.dataset['guideFollowMask'] = reason;
+  }
+
+  private followMask(boards: THREE.Mesh[], hud: ScreenRect[], width: number, height: number): string {
+    this.root.updateMatrixWorld(true);
+    const { min, max } = this.bounds;
+    const transform = this.camera.matrixWorldInverse.clone().multiply(this.root.matrixWorld);
+    const corners = [min.x, max.x].flatMap(x => [min.y, max.y].flatMap(y => [min.z, max.z].map(z =>
+      new THREE.Vector3(x, y, z).applyMatrix4(transform))));
+    if (corners.every(p => p.z >= 0)) return 'offscreen';
+    const nearest = Math.max(...corners.map(p => p.z));
+    if (nearest > -0.9) return 'near-camera';
+    const rect = rectFromNdcCorners(corners.map(p => p.applyMatrix4(this.camera.projectionMatrix)), width, height);
+    if (!overlaps(rect, { left: 0, top: 0, width, height }, 0)) return 'offscreen';
+    if (hud.some(area => overlaps(rect, area, 3))) return 'hud';
+    for (const board of boards) {
+      const opacity = board.userData['fadeOpacity'];
+      if (opacity < 0.08) continue;
+      const area = this.boardRect(board, width, height);
+      if (!area || !overlaps(rect, area, 3)) continue;
+      // Fully opaque boards in front can hide the model with their own depth buffer.
+      const { width: boardWidth } = boardDimensions(board);
+      const matrix = this.camera.matrixWorldInverse.clone().multiply(board.matrixWorld);
+      const farthest = Math.min(...[-1, 1].map(side =>
+        new THREE.Vector3(side * boardWidth / 2, 0, 0).applyMatrix4(matrix).z));
+      if (opacity < 0.99 || nearest > farthest - 0.10) return 'artwork';
+    }
+    return 'clear';
+  }
+
   private desiredPhase(frame: GuideFrame): GuidePhase | undefined {
     if (frame.artwork) {
       if (!this.delay || frame.eligibleWork < 0) return;
@@ -254,7 +346,7 @@ export class GuideReview {
         || (this.quiet >= this.delay && !this.greeted.has(frame.eligibleWork))) return 'peek';
       return;
     }
-    if (this.explored || this.turned) return this.quiet >= 0.85 ? 'follow' : undefined;
+    if (this.explored || this.turned) return this.options.continuous || this.quiet >= 0.85 ? 'follow' : undefined;
     return 'entrance';
   }
 
@@ -281,6 +373,8 @@ export class GuideReview {
     this.phase = undefined;
     this.path = undefined;
     this.container.dataset['guideReviewState'] = 'hidden';
+    delete this.container.dataset['guideFollowState'];
+    delete this.container.dataset['guideFollowMask'];
   }
 
   dispose(): void {

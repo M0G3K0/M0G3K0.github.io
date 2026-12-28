@@ -4,8 +4,8 @@ import { coveredOverlap, guidePathFraction, guideReviewOptions, peekPose } from 
 
 describe('world guide motion', () => {
   it('uses the world staging and optional text only when explicitly selected', () => {
-    expect(guideReviewOptions(new URLSearchParams())).toEqual({ world: false, hint: true, asset: 'guide-review-red-panda.glb' });
-    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guideHint=0'))).toEqual({ world: true, hint: false, asset: 'guide-review-red-panda.glb' });
+    expect(guideReviewOptions(new URLSearchParams())).toEqual({ world: false, continuous: false, hint: true, asset: 'guide-review-red-panda.glb' });
+    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guideHint=0'))).toEqual({ world: true, continuous: false, hint: false, asset: 'guide-review-red-panda.glb' });
   });
 
   it.each(['cheeks', 'fuller'])('loads the %s model only for the world comparison', shape => {

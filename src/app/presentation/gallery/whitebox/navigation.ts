@@ -41,6 +41,7 @@ export class Navigation {
     points: THREE.Vector3[]; lengths: number[]; total: number;
     fromYaw: number; fromPitch: number; yaw: number; pitch: number; elapsed: number;
     walk?: WalkPlan;
+    manualWalk?: boolean;
     arrival?: { yaw: number; pitch: number; target: number; duration: number };
   };
   private moveTrial: MoveTrial = 'fixed';
@@ -48,6 +49,7 @@ export class Navigation {
   private allowOtherFocusFace = false;
   isFocusSettled(): boolean { return this.focused && !this.transition && this.selected >= 0; }
   isTransitioning(): boolean { return !!this.transition; }
+  isManualWalking(): boolean { return this.transition?.manualWalk === true; }
   private path: THREE.Vector3[] = [];
   private touring = false;
   private dwell = 0;
@@ -168,7 +170,7 @@ export class Navigation {
   private walk(position: THREE.Vector3): void {
     this.focused = false; this.onSelectionChange(-1); this.velocity.set(0, 0, 0);
     const path = findPath(this.camera.position, position, this.boards) ?? [];
-    if (path.length) this.startPath(path, this.yaw, this.pitch);
+    if (path.length) this.startPath(path, this.yaw, this.pitch, true);
   }
 
   private retreat(position: THREE.Vector3, lookAt?: THREE.Vector3, via?: THREE.Vector3): void {
@@ -186,7 +188,7 @@ export class Navigation {
     this.startPath(path, yaw, pitch);
   }
 
-  private startPath(path: THREE.Vector3[], yaw: number, pitch: number): void {
+  private startPath(path: THREE.Vector3[], yaw: number, pitch: number, manualWalk = false): void {
     const points = [this.camera.position.clone(), ...path.map(p => p.clone())];
     const lengths = points.slice(1).map((p, i) => p.distanceTo(points[i]));
     const total = lengths.reduce((a, b) => a + b, 0);
@@ -194,7 +196,7 @@ export class Navigation {
     const walk = planMove(this.moveTrial, this.touring, total);
     this.transition = {
       points, lengths, total, fromYaw: this.yaw, fromPitch: this.pitch, yaw, pitch, elapsed: 0,
-      walk,
+      walk, manualWalk,
     };
   }
 

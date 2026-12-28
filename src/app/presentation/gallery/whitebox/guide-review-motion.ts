@@ -18,6 +18,7 @@ export function guideReviewOptions(params: URLSearchParams) {
   const model = params.get('guideModel');
   return {
     world,
+    continuous: world && params.get('guideFollow') === 'continuous',
     asset: !world ? 'guide-review-red-panda.glb'
       : model === 'cheeks' ? 'guide-review-red-panda-cheeks.glb'
       : model === 'fuller' ? 'guide-review-red-panda-fuller.glb'
