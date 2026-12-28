@@ -144,4 +144,33 @@ describe('retreat position', () => {
     });
     expect(seen.length).toBeGreaterThan(0);
   });
+
+  it('limits the cropped foreground panel after BACK from 08 at desktop width', () => {
+    const camera = new THREE.PerspectiveCamera(54, 1280 / 720, 0.1, 800);
+    camera.position.set(7.2594, 1.65, -17.4977);
+    // The nearby video panel on the left straddles the near plane at some candidate poses.
+    const boards = [
+      [6.6415, -10.2, -0.40249, 4.5833],
+      [8.39376, -15.62185, -0.3556, 3.55556],
+      [8.27469, -20.7, -0.30701, 2.85388],
+      [2.67965, -17.57815, -0.13944, 3.55556],
+    ].map(([x, z, yaw, width]) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, 2));
+      mesh.position.set(x, 1.35, z);
+      mesh.rotation.y = yaw;
+      return mesh;
+    });
+    const stand = chooseRetreatStand(camera, boards[2], boards)!;
+    const route = [camera.position, ...(stand.via ? [stand.via] : []), stand.position];
+    const distance = route.slice(1).reduce((sum, point, i) => sum + route[i].distanceTo(point), 0);
+    expect(distance).toBeLessThan(5.9);
+    camera.position.copy(stand.position);
+    camera.lookAt(stand.lookAt);
+    camera.updateMatrixWorld();
+    const edge = boards[3].localToWorld(new THREE.Vector3(3.55556 / 2, 0, 0)).project(camera);
+    expect(edge.x).toBeLessThan(-0.88);
+    for (const board of [boards[1], boards[2]]) {
+      expect(Math.abs(board.position.clone().project(camera).x)).toBeLessThan(0.75);
+    }
+  });
 });

@@ -157,8 +157,15 @@ function projectBoard(
 ): FramedBoard | null {
   const at = new THREE.Vector3();
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (const point of board.corners) {
-    if (at.copy(point).applyMatrix4(cameraInverse).z >= -0.1) return null;
+  // Clip the horizontal edges at the near plane. Dropping a straddling board
+  // altogether made a large sliver at the edge of a wide view score as empty.
+  const [left, right] = [0, 2].map(i => at.copy(board.corners[i]).applyMatrix4(cameraInverse).z);
+  if (Math.min(left, right) >= -0.1) return null;
+  for (const [i, corner] of board.corners.entries()) {
+    const z = i < 2 ? left : right;
+    const point = z < -0.1 ? corner : corner.clone().lerp(
+      board.corners[(i + 2) % 4], (-0.1 - z) / ((i < 2 ? right : left) - z),
+    );
     at.copy(point).applyMatrix4(transform);
     minX = Math.min(minX, at.x);
     maxX = Math.max(maxX, at.x);
@@ -199,7 +206,7 @@ function contextScore(
       context = other.mesh;
     }
     // A nearby board covering a large part of the frame makes BACK feel like another detail view.
-    const largeForeground = Math.max(0, height - 0.95) * Math.min(visible * 4, 1) * 30;
+    const largeForeground = Math.max(0, Math.min(height, 3) - 0.95) * Math.min(visible * 4, 1) * 30;
     foregroundPenalty = Math.max(foregroundPenalty, largeForeground + Math.max(0, visible - 0.38) * fog * 155);
   }
   return { value: best - foregroundPenalty, board: context };
