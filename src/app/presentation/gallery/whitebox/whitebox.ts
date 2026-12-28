@@ -5,6 +5,7 @@ import { Quality } from './environment';
 import { WhiteboxEngine } from './whitebox-engine';
 import { EdgeFinish } from './board-finish';
 import { selectedIndexLabel } from './hud-index';
+import { hudTrialClass, parseHudTrial, type HudTrial } from './hud-trial';
 
 @Component({
   selector: 'app-whitebox',
@@ -14,11 +15,11 @@ import { selectedIndexLabel } from './hud-index';
       @if (unsupported()) {
         <div class="fallback"><p>この環境では WebGL2 を利用できません。</p><a routerLink="/">現行ギャラリーへ</a></div>
       } @else {
-        <div #stats class="stats" [hidden]="!debug" aria-label="描画情報">描画を準備中…</div>
-        <div class="hud" [class.idle]="idle()" [class.open]="profileOpen()" [class.focused]="position() > 0">
+        <div #stats class="stats" [hidden]="!debug || hidePanel" aria-label="描画情報">描画を準備中…</div>
+        <div class="hud" [class.idle]="idle()" [class.open]="profileOpen()" [class.focused]="position() > 0" [class.hud-trial-frame]="trialHudClass() === 'hud-trial-frame'" [class.hud-trial-bracket]="trialHudClass() === 'hud-trial-bracket'">
           <header class="hud-header">
             <div class="wordmark"><span>MGK</span><span class="wordmark-rest">// PORTFOLIO</span></div>
-            @if (position()) { <button type="button" class="pill back" (click)="command('release')">← BACK</button> }
+            @if (position()) { <button type="button" class="pill back" (click)="command('release')"><span class="hud-label">← BACK</span></button> }
           </header>
           <div class="map-wrap"><canvas #map width="100" height="100" aria-label="ミニマップ。点は作品、円は現在地"></canvas></div>
           @if (profileOpen()) {
@@ -34,13 +35,13 @@ import { selectedIndexLabel } from './hud-index';
           <nav class="controls" aria-label="ギャラリー操作">
             <div class="row primary">
               @if (position()) {
-                <button type="button" class="pill" (click)="command('previous')" aria-label="前の作品">‹ <span>PREV</span></button>
-                <button type="button" class="pill" (click)="command('next')" aria-label="次の作品"><span>NEXT</span> ›</button>
+                <button type="button" class="pill" (click)="command('previous')" aria-label="前の作品"><span class="hud-label">‹ PREV</span></button>
+                <button type="button" class="pill" (click)="command('next')" aria-label="次の作品"><span class="hud-label">NEXT ›</span></button>
                 <button type="button" class="zoom-access" (click)="openZoom()" aria-label="Enlarge image">ZOOM</button>
               }
               @if (!position()) {
-                <button type="button" class="pill" (click)="touring() ? stopTour() : startTour()">{{ touring() ? '■ STOP' : '▶ TOUR' }}</button>
-                <button type="button" class="pill" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()">ABOUT</button>
+                <button type="button" class="pill" (click)="touring() ? stopTour() : startTour()"><span class="hud-label">{{ touring() ? '■ STOP' : '▶ TOUR' }}</span></button>
+                <button type="button" class="pill" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()"><span class="hud-label">ABOUT</span></button>
               }
             </div>
           </nav>
@@ -57,7 +58,7 @@ import { selectedIndexLabel } from './hud-index';
             <div class="zoom-controls"><button type="button" (click)="zoomScale.set(Math.max(1, zoomScale() - 0.5))">縮小</button><button type="button" (click)="zoomScale.set(Math.min(4, zoomScale() + 0.5))">拡大</button></div>
           </div>
         }
-        @if (debug) {
+        @if (debug && !hidePanel) {
           <div class="debug" aria-label="操作検証">
             <label>品質 <select #q [value]="quality()" (change)="setQuality(q.value)"><option value="high">High</option><option value="standard">Standard</option><option value="low">Low</option></select></label>
             <label>ゆらぎ <select #v (change)="setVariation(v.value)"><option value="1">あり</option><option value="0">なし</option></select></label><label>配置 <select #l (change)="setLayout(l.value)">@for (option of layouts; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
@@ -65,12 +66,14 @@ import { selectedIndexLabel } from './hud-index';
             <label>空間 <select [value]="spaceTrial()" (change)="setSpaceTrial($any($event.target).value)">@for (option of spaceTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>点数 <select [value]="debugCount()" (change)="setDebugCount($any($event.target).value)"><option value="9">9</option><option value="13">13</option><option value="17">17</option><option value="30">30</option></select></label>
             <label>水面 <select [value]="waterTrial()" (change)="setWaterTrial($any($event.target).value)">@for (option of waterTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+            <label>HUD <select [value]="hudTrial()" (change)="setHudTrial($any($event.target).value)">@for (option of hudTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <button type="button" (click)="touring() ? stopTour() : startTour()">ツアー開始・停止</button><button type="button" (click)="command('previous')">前の作品</button><button type="button" (click)="command('next')">次の作品</button><button type="button" (click)="command('release')">フォーカス解除</button><span>WASD / Q・E / ドラッグ</span>
           </div>
         }
       }
     </main>
   `,
+  styleUrls: ['./hud-trial.css'],
   styles: `
     .whitebox { position:fixed; inset:0; overflow:hidden; background:#eee; --ink:#1d3039; --surface:rgba(245,249,250,.94); }
     .whitebox > canvas { display:block; width:100%; height:100%; touch-action:none; }
@@ -131,6 +134,14 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly title = signal('');
   readonly kind = signal('');
   readonly debug = new URLSearchParams(window.location.search).get('debug') === '1';
+  readonly hidePanel = this.debug && new URLSearchParams(window.location.search).get('panel') === '0';
+  readonly hudTrial = signal<HudTrial>(parseHudTrial(this.debug, new URLSearchParams(window.location.search).get('hud')));
+  readonly hudTrials = [
+    { key: 'current' as const, label: '現行' },
+    { key: 'frame' as const, label: '試作A: 細枠' },
+    { key: 'bracket' as const, label: '試作B: 角括弧' },
+  ];
+  trialHudClass(): string { return hudTrialClass(this.hudTrial()); }
   indexLabel(): string | null { return selectedIndexLabel(this.position(), this.total()); }
   readonly edgeFinish = signal<EdgeFinish>(this.debug && new URLSearchParams(window.location.search).get('edges') === 'matte' ? 'matte' : 'glass');
   readonly layouts = [{ key: 'winding' as const, label: 'S: 奥行き' }, ...(Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }))];
@@ -206,6 +217,9 @@ export class Whitebox implements AfterViewInit, OnDestroy {
       this.waterTrial.set(value);
       this.engine?.setWaterTrial(value);
     }
+  }
+  setHudTrial(value: string): void {
+    this.hudTrial.set(parseHudTrial(this.debug, value));
   }
   openZoom(): void {
     const url = this.engine?.getFocusedImage(this.position());
