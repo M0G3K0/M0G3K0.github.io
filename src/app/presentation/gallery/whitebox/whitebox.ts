@@ -1,24 +1,27 @@
-import { AfterViewInit, Component, ElementRef, OnDestroy, signal, ViewChild } from '@angular/core';
+import { afterNextRender, AfterViewInit, Component, ElementRef, inject, Injector, OnDestroy, signal, ViewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { LAYOUTS, LayoutName } from './layouts';
 import { Quality } from './environment';
 import { WhiteboxEngine } from './whitebox-engine';
 import { EdgeFinish } from './board-finish';
 import { selectedIndexLabel } from './hud-index';
+import { hudTrialClass, parseHudTrial, type HudTrial } from './hud-trial';
+import { canShowPlayAffordance, initialVideoUiState, isVideoViewing, parseVideoTrial, reduceVideoUi, VIDEO_MOCK_NOTE, videoFocusSelector, type VideoTrial, type VideoUiState } from './video-ui';
+import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from './video-projection';
 
 @Component({
   selector: 'app-whitebox',
   imports: [RouterLink],
   template: `
-    <main #container class="whitebox" (pointermove)="wake()" (pointerdown)="engage()" (keydown)="engage()" aria-label="3Dギャラリー">
+    <main #container class="whitebox" [class.video-viewing]="videoViewing()" [class.video-nav-ready]="showNavPlay()" (pointermove)="wake()" (pointerdown)="engage()" (keydown)="engage()" aria-label="3Dギャラリー">
       @if (unsupported()) {
         <div class="fallback"><p>この環境では WebGL2 を利用できません。</p><a routerLink="/">現行ギャラリーへ</a></div>
       } @else {
-        <div #stats class="stats" [hidden]="!debug" aria-label="描画情報">描画を準備中…</div>
-        <div class="hud" [class.idle]="idle()" [class.open]="profileOpen()" [class.focused]="position() > 0">
+        <div #stats class="stats" [hidden]="!debug || hidePanel" aria-label="描画情報">描画を準備中…</div>
+        <div class="hud" [class.idle]="idle()" [class.open]="profileOpen()" [class.focused]="position() > 0" [class.hud-trial-frame]="trialHudClass() === 'hud-trial-frame'" [class.hud-trial-bracket]="trialHudClass() === 'hud-trial-bracket'">
           <header class="hud-header">
             <div class="wordmark"><span>MGK</span><span class="wordmark-rest">// PORTFOLIO</span></div>
-            @if (position()) { <button type="button" class="pill back" (click)="command('release')">← BACK</button> }
+            @if (position()) { <button type="button" class="pill back" (click)="command('release')"><span class="hud-label">← BACK</span></button> }
           </header>
           <div class="map-wrap"><canvas #map width="100" height="100" aria-label="ミニマップ。点は作品、円は現在地"></canvas></div>
           @if (profileOpen()) {
@@ -34,13 +37,18 @@ import { selectedIndexLabel } from './hud-index';
           <nav class="controls" aria-label="ギャラリー操作">
             <div class="row primary">
               @if (position()) {
-                <button type="button" class="pill" (click)="command('previous')" aria-label="前の作品">‹ <span>PREV</span></button>
-                <button type="button" class="pill" (click)="command('next')" aria-label="次の作品"><span>NEXT</span> ›</button>
+                <button type="button" class="pill" (click)="command('previous')" aria-label="前の作品"><span class="hud-label">‹ PREV</span></button>
+                <button type="button" class="pill" (click)="command('next')" aria-label="次の作品"><span class="hud-label">NEXT ›</span></button>
+                @if (showNavPlay()) {
+                  <button #videoPlay type="button" class="video-play video-play-nav" (click)="openVideoMock($event)" aria-label="動画を再生">
+                    <span class="hud-label">▶ PLAY</span>
+                  </button>
+                }
                 <button type="button" class="zoom-access" (click)="openZoom()" aria-label="Enlarge image">ZOOM</button>
               }
               @if (!position()) {
-                <button type="button" class="pill" (click)="touring() ? stopTour() : startTour()">{{ touring() ? '■ STOP' : '▶ TOUR' }}</button>
-                <button type="button" class="pill" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()">ABOUT</button>
+                <button type="button" class="pill tour" (click)="touring() ? stopTour() : startTour()"><span class="hud-label">{{ touring() ? '■ STOP' : '▶ TOUR' }}</span></button>
+                <button type="button" class="pill about" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()"><span class="hud-label">ABOUT</span></button>
               }
             </div>
           </nav>
@@ -48,6 +56,23 @@ import { selectedIndexLabel } from './hud-index';
             <div class="index" aria-live="polite"><span>{{ position() < 10 ? '0' + position() : position() }}</span> / {{ total() }}</div>
           }
         </div>
+        @if (showCenterPlay()) {
+          <button #videoPlay type="button" class="video-play" [style.left.px]="playLeft()" [style.top.px]="playTop()" (click)="openVideoMock($event)" aria-label="動画を再生">
+            <span class="video-play-ring">▶</span>
+          </button>
+        }
+        @if (videoViewing()) {
+          <div class="video-stage" role="dialog" aria-modal="true" aria-label="動画の視聴面">
+            <button type="button" class="video-dim" tabindex="-1" (click)="closeVideoMock()" aria-label="視聴面を閉じる"></button>
+            <p class="video-mock-note">{{ videoMockNote }}</p>
+            <button #videoClose type="button" class="video-close" (click)="closeVideoMock()">閉じる</button>
+            <div class="video-player" [style.left.px]="playerRect().left" [style.top.px]="playerRect().top" [style.width.px]="playerRect().width" [style.height.px]="playerRect().height">
+              <div class="video-picture" [style.width.px]="pictureRect().width" [style.height.px]="pictureRect().height">
+                @if (videoPoster()) { <img [src]="videoPoster()" alt="選択中の動画ポスター"> }
+              </div>
+            </div>
+          </div>
+        }
         @if (zoomUrl()) {
           <div class="zoom" role="dialog" aria-modal="true" aria-label="画像の拡大">
             <button type="button" (click)="closeZoom()">閉じる</button>
@@ -57,7 +82,7 @@ import { selectedIndexLabel } from './hud-index';
             <div class="zoom-controls"><button type="button" (click)="zoomScale.set(Math.max(1, zoomScale() - 0.5))">縮小</button><button type="button" (click)="zoomScale.set(Math.min(4, zoomScale() + 0.5))">拡大</button></div>
           </div>
         }
-        @if (debug) {
+        @if (debug && !hidePanel) {
           <div class="debug" aria-label="操作検証">
             <label>品質 <select #q [value]="quality()" (change)="setQuality(q.value)"><option value="high">High</option><option value="standard">Standard</option><option value="low">Low</option></select></label>
             <label>ゆらぎ <select #v (change)="setVariation(v.value)"><option value="1">あり</option><option value="0">なし</option></select></label><label>配置 <select #l (change)="setLayout(l.value)">@for (option of layouts; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
@@ -65,12 +90,15 @@ import { selectedIndexLabel } from './hud-index';
             <label>空間 <select [value]="spaceTrial()" (change)="setSpaceTrial($any($event.target).value)">@for (option of spaceTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>点数 <select [value]="debugCount()" (change)="setDebugCount($any($event.target).value)"><option value="9">9</option><option value="13">13</option><option value="17">17</option><option value="30">30</option></select></label>
             <label>水面 <select [value]="waterTrial()" (change)="setWaterTrial($any($event.target).value)">@for (option of waterTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+            <label>HUD <select [value]="hudTrial()" (change)="setHudTrial($any($event.target).value)">@for (option of hudTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+            <label>動画 <select [value]="videoTrial()" (change)="setVideoTrial($any($event.target).value)">@for (option of videoTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <button type="button" (click)="touring() ? stopTour() : startTour()">ツアー開始・停止</button><button type="button" (click)="command('previous')">前の作品</button><button type="button" (click)="command('next')">次の作品</button><button type="button" (click)="command('release')">フォーカス解除</button><span>WASD / Q・E / ドラッグ</span>
           </div>
         }
       }
     </main>
   `,
+  styleUrls: ['./hud-trial.css', './video-ui.css'],
   styles: `
     .whitebox { position:fixed; inset:0; overflow:hidden; background:#eee; --ink:#1d3039; --surface:rgba(245,249,250,.94); }
     .whitebox > canvas { display:block; width:100%; height:100%; touch-action:none; }
@@ -112,6 +140,8 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   @ViewChild('container', { static: true }) private container!: ElementRef<HTMLElement>;
   @ViewChild('stats') private stats?: ElementRef<HTMLElement>;
   @ViewChild('map') private map?: ElementRef<HTMLCanvasElement>;
+  @ViewChild('videoPlay') private videoPlay?: ElementRef<HTMLButtonElement>;
+  @ViewChild('videoClose') private videoClose?: ElementRef<HTMLButtonElement>;
   readonly unsupported = signal(false);
   readonly zoomUrl = signal<string | null>(null);
   readonly zoomScale = signal(1);
@@ -131,6 +161,30 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly title = signal('');
   readonly kind = signal('');
   readonly debug = new URLSearchParams(window.location.search).get('debug') === '1';
+  readonly hidePanel = this.debug && new URLSearchParams(window.location.search).get('panel') === '0';
+  readonly hudTrial = signal<HudTrial>(parseHudTrial(this.debug, new URLSearchParams(window.location.search).get('hud')));
+  readonly hudTrials = [
+    { key: 'current' as const, label: '現行' },
+    { key: 'frame' as const, label: '試作A: 細枠' },
+    { key: 'bracket' as const, label: '試作B: 角括弧' },
+  ];
+  trialHudClass(): string { return hudTrialClass(this.hudTrial()); }
+  readonly videoTrial = signal<VideoTrial>(parseVideoTrial(this.debug, new URLSearchParams(window.location.search).get('video')));
+  readonly videoTrials = [
+    { key: 'current' as const, label: '現行' },
+    { key: 'center' as const, label: '試作: 中央環' },
+    { key: 'nav' as const, label: '試作: PLAY' },
+  ];
+  readonly videoState = signal<VideoUiState>(initialVideoUiState());
+  readonly videoPoster = signal<string | null>(null);
+  readonly playerRect = signal<ScreenRect>({ left: 0, top: 0, width: 200, height: 200 });
+  readonly pictureRect = signal<ScreenRect>({ left: 0, top: 0, width: 200, height: 112 });
+  readonly playLeft = signal(0);
+  readonly playTop = signal(0);
+  readonly videoMockNote = VIDEO_MOCK_NOTE;
+  videoViewing(): boolean { return isVideoViewing(this.videoState()); }
+  showCenterPlay(): boolean { return this.videoTrial() === 'center' && canShowPlayAffordance(this.videoState()) && !this.videoViewing(); }
+  showNavPlay(): boolean { return this.videoTrial() === 'nav' && canShowPlayAffordance(this.videoState()) && !this.videoViewing(); }
   indexLabel(): string | null { return selectedIndexLabel(this.position(), this.total()); }
   readonly edgeFinish = signal<EdgeFinish>(this.debug && new URLSearchParams(window.location.search).get('edges') === 'matte' ? 'matte' : 'glass');
   readonly layouts = [{ key: 'winding' as const, label: 'S: 奥行き' }, ...(Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }))];
@@ -153,6 +207,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   ];
   private timer?: ReturnType<typeof setTimeout>;
   private readonly activity = new AbortController();
+  private readonly injector = inject(Injector);
   private engine?: WhiteboxEngine;
 
   ngAfterViewInit(): void {
@@ -171,16 +226,25 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.engine.setTourListener(active => this.touring.set(active));
     this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); if (position) this.profileOpen.set(false); });
     this.engine.setZoomListener(() => this.openZoom());
+    this.startVideoUiLoop();
     queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); this.debugCount.set(String(this.engine!.getDebugCount())); });
     window.addEventListener('keydown', event => {
       this.engage();
+      if (event.key === 'Escape' && this.videoViewing()) { this.closeVideoMock(); return; }
+      if (event.key === 'Tab' && this.videoViewing()) {
+        event.preventDefault();
+        this.focusVideoControl(videoFocusSelector(true));
+        return;
+      }
       if (event.key === 'Escape' && this.zoomUrl()) this.closeZoom();
-      if (event.key === 'Enter' && this.position() && !this.zoomUrl()) {
+      if (event.key === 'Enter' && this.position() && !this.zoomUrl() && !this.videoViewing()) {
         if (event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|BUTTON|A|SELECT)$/.test(event.target.tagName)) return;
         event.preventDefault();
         this.openZoom();
       }
     }, { signal: this.activity.signal });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.dismissVideoMock(); }, { signal: this.activity.signal });
+    window.addEventListener('pagehide', () => this.dismissVideoMock(), { signal: this.activity.signal });
   }
   private engaged = false;
   engage(): void { this.engaged = true; this.wake(); }
@@ -207,9 +271,92 @@ export class Whitebox implements AfterViewInit, OnDestroy {
       this.engine?.setWaterTrial(value);
     }
   }
+  setHudTrial(value: string): void {
+    this.hudTrial.set(parseHudTrial(this.debug, value));
+  }
+  setVideoTrial(value: string): void {
+    this.dismissVideoMock();
+    this.videoTrial.set(parseVideoTrial(this.debug, value));
+    this.syncVideoUi();
+  }
   openZoom(): void {
+    if (this.videoTrial() !== 'current' && this.kind() === 'movie') {
+      this.openVideoMock();
+      return;
+    }
     const url = this.engine?.getFocusedImage(this.position());
     if (url) { this.engine?.setPaused(true); this.zoomScale.set(1); this.zoomX.set(0); this.zoomY.set(0); this.zoomUrl.set(url); }
+  }
+  openVideoMock(event?: Event): void {
+    this.syncVideoUi();
+    if (!canShowPlayAffordance(this.videoState())) return;
+    this.videoState.set(reduceVideoUi(this.videoState(), { type: 'play' }));
+    if (!this.videoViewing()) return;
+    this.videoOpener = event?.currentTarget instanceof HTMLElement ? event.currentTarget : this.videoPlay?.nativeElement;
+    this.engine?.setPaused(true);
+    this.layoutVideoSurface();
+    this.focusVideoControl(videoFocusSelector(true));
+  }
+  closeVideoMock(): void {
+    if (!this.videoViewing()) return;
+    this.videoState.set(reduceVideoUi(this.videoState(), { type: 'close' }));
+    this.engine?.setPaused(false);
+    this.focusVideoControl(videoFocusSelector(false));
+  }
+  private focusVideoControl(selector: '.video-close' | '.video-play'): void {
+    afterNextRender(() => {
+      const node = this.container.nativeElement.querySelector(selector);
+      if (node instanceof HTMLElement) node.focus();
+    }, { injector: this.injector });
+  }
+  dismissVideoMock(): void {
+    if (this.videoState().phase === 'off' || this.videoState().phase === 'idle') return;
+    const wasViewing = this.videoViewing();
+    this.videoState.set(reduceVideoUi(this.videoState(), { type: 'dismiss' }));
+    if (wasViewing) this.engine?.setPaused(false);
+  }
+  private videoOpener?: HTMLElement;
+  private videoFrame = 0;
+  private startVideoUiLoop(): void {
+    const tick = () => {
+      this.syncVideoUi();
+      this.videoFrame = requestAnimationFrame(tick);
+    };
+    this.videoFrame = requestAnimationFrame(tick);
+  }
+  private syncVideoUi(): void {
+    if (!this.engine) return;
+    const meta = this.engine.getFocusedMeta();
+    this.videoPoster.set(meta?.poster ?? null);
+    this.videoState.set(reduceVideoUi(this.videoState(), {
+      type: 'sync',
+      input: {
+        debug: this.debug,
+        trial: this.videoTrial(),
+        selected: this.position() > 0,
+        kind: meta?.kind ?? this.kind(),
+        settled: this.engine.isFocusSettled(),
+        workIndex: meta?.workIndex ?? -1,
+      },
+    }));
+    const board = this.engine.getFocusedScreenRect();
+    if (board) {
+      this.playLeft.set(board.left + board.width / 2 - 28);
+      this.playTop.set(board.top + board.height / 2 - 28);
+    }
+    if (this.videoViewing()) this.layoutVideoSurface();
+  }
+  private layoutVideoSurface(): void {
+    const viewport = { width: this.container.nativeElement.clientWidth, height: this.container.nativeElement.clientHeight };
+    const exclusions = ['.work-info', '.index', '.controls', '.hud-header'].flatMap(selector => {
+      const node = this.container.nativeElement.querySelector(selector);
+      if (!node) return [];
+      const box = node.getBoundingClientRect();
+      return [{ left: box.left, top: box.top, width: box.width, height: box.height }];
+    });
+    const player = avoidHudOverlap(fitFacingPlayer(this.engine?.getFocusedScreenRect() ?? null, viewport), exclusions, viewport);
+    this.playerRect.set(player);
+    this.pictureRect.set(letterbox16x9({ left: 0, top: 0, width: player.width, height: player.height }));
   }
   closeZoom(): void { this.zoomPointers.clear(); this.zoomUrl.set(null); this.engine?.setPaused(false); }
   zoomPointerDown(event: PointerEvent): void {
@@ -243,8 +390,8 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     event.preventDefault();
     this.zoomScale.update(scale => Math.max(1, Math.min(4, scale + (event.deltaY < 0 ? 0.25 : -0.25))));
   }
-  startTour(): void { this.engine?.startTour(); }
-  stopTour(): void { this.engine?.stopTour(); }
-  command(type: 'next' | 'previous' | 'release'): void { this.engine?.command({ type }); }
-  ngOnDestroy(): void { this.activity.abort(); clearTimeout(this.timer); this.engine?.dispose(); }
+  startTour(): void { this.dismissVideoMock(); this.engine?.startTour(); }
+  stopTour(): void { this.dismissVideoMock(); this.engine?.stopTour(); }
+  command(type: 'next' | 'previous' | 'release'): void { this.dismissVideoMock(); this.engine?.command({ type }); }
+  ngOnDestroy(): void { this.activity.abort(); clearTimeout(this.timer); cancelAnimationFrame(this.videoFrame); this.engine?.dispose(); }
 }
