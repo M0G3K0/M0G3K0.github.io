@@ -3,10 +3,18 @@ import { mapAriaLabel, mapHeadingAngle } from './map-draw';
 
 describe('map draw', () => {
   it('turns the heading with camera yaw on a map whose +Z points down', () => {
-    expect(mapHeadingAngle(0)).toBeCloseTo(Math.PI / 2, 5);
-    expect(mapHeadingAngle(Math.PI / 2)).toBeCloseTo(Math.PI, 5);
-    expect(mapHeadingAngle(Math.PI)).toBeCloseTo(-Math.PI / 2, 5);
-    expect(mapHeadingAngle(-Math.PI / 2)).toBeCloseTo(0, 5);
+    const heading = (yaw: number) => {
+      const angle = mapHeadingAngle(yaw);
+      return { x: Math.cos(angle), y: Math.sin(angle) };
+    };
+    expect(heading(0).x).toBeCloseTo(0, 5);
+    expect(heading(0).y).toBeCloseTo(-1, 5);
+    expect(heading(Math.PI / 2).x).toBeCloseTo(-1, 5);
+    expect(heading(Math.PI / 2).y).toBeCloseTo(0, 5);
+    expect(heading(Math.PI).x).toBeCloseTo(0, 5);
+    expect(heading(Math.PI).y).toBeCloseTo(1, 5);
+    expect(heading(-Math.PI / 2).x).toBeCloseTo(1, 5);
+    expect(heading(-Math.PI / 2).y).toBeCloseTo(0, 5);
   });
 
   it('names the heading, selection ring, and other works only for the clear trial', () => {
