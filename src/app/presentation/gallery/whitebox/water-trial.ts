@@ -1,6 +1,6 @@
 export type WaterTrial = 'current' | 'ripple' | 'depth' | 'floor';
 
-/** 現行の波。比較の基準値で、製品既定のまま残す。 */
+/** 現行の波。比較の基準値。製品プレビュー既定は floor。 */
 export const CURRENT_WATER = {
   highFreqA: 180,
   highFreqB: 351,
@@ -136,9 +136,9 @@ export function shouldSpawnFloorRipple(touring: boolean, transitioning: boolean)
 }
 
 export function parseWaterTrial(debug: boolean, value: string | null): WaterTrial {
-  if (!debug) return 'current';
-  if (value === 'ripple' || value === 'depth' || value === 'floor') return value;
-  return 'current';
+  if (!debug) return 'floor';
+  if (value === 'current' || value === 'ripple' || value === 'depth' || value === 'floor') return value;
+  return 'floor';
 }
 
 export function usesFineWaves(trial: WaterTrial): boolean {

@@ -1,0 +1,78 @@
+/* 角括弧は製品プレビュー既定。細枠は debug 比較用。現行の .pill 見た目は whitebox 側に残す。 */
+.hud.hud-trial-frame.idle:not(:focus-within):not(.open),
+.hud.hud-trial-bracket.idle:not(:focus-within):not(.open) {
+  opacity: 0.9;
+}
+
+.hud.hud-trial-frame button.pill,
+.hud.hud-trial-bracket button.pill {
+  color: #1d3039;
+}
+
+.hud.hud-trial-frame button.pill::before {
+  height: 32px;
+  border: 1px solid rgba(29, 48, 57, 0.55);
+  border-radius: 2px;
+  background: rgba(245, 249, 250, 0.62);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.hud.hud-trial-frame button.pill:hover::before {
+  background: rgba(245, 249, 250, 0.82);
+  border-color: rgba(29, 48, 57, 0.78);
+}
+
+.hud.hud-trial-bracket button.pill::before {
+  content: none;
+  border: 0;
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.hud.hud-trial-bracket .row.primary { gap: 12px; }
+
+.hud.hud-trial-bracket .hud-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 2px;
+  background: transparent;
+  box-shadow: none;
+  /* 四角い白下地は置かず、作品と重なるときだけ文字の縁で局所的に読む。 */
+  text-shadow:
+    0 0 1px rgba(245, 249, 250, 0.95),
+    0 0 5px rgba(245, 249, 250, 0.72);
+}
+
+.hud.hud-trial-bracket .hud-label::before { content: "["; margin-right: 0.28em; }
+.hud.hud-trial-bracket .hud-label::after { content: "]"; margin-left: 0.28em; }
+
+.hud.hud-trial-bracket button.tour .hud-label,
+.hud.hud-trial-bracket .video-play-nav .hud-label {
+  color: #122028;
+  font-weight: 650;
+}
+
+.hud.hud-trial-bracket .video-play-nav:hover .hud-label {
+  color: #122028;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.hud.hud-trial-bracket button.about .hud-label {
+  color: rgba(29, 48, 57, 0.74);
+  font-weight: 450;
+}
+
+.hud.hud-trial-bracket button.pill:hover .hud-label {
+  color: #122028;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.hud.hud-trial-frame .hud-label,
+.hud.hud-trial-bracket .hud-label {
+  pointer-events: none;
+}

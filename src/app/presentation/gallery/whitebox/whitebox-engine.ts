@@ -12,13 +12,17 @@ import { applyArcLayout, arcEntrancePose, debugOrder, parseDebugCount, usesArcLa
 import { approachOpacity, focusNeighborOpacity } from './focus-trial';
 import { parseWaterTrial, type WaterTrial } from './water-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
+import { parseLodTrial, posterUrl, type LodTrial } from './artwork-lod';
+import { ArtworkTextureManager, type ArtworkLodSnapshot } from './artwork-textures';
+import { PerfMeter, type PerfSnapshot } from './perf-meter';
+import { rectFromNdcCorners, type ScreenRect } from './video-projection';
 
 // 配置は画像の実寸比を使い、縦横を引き伸ばさない。
 let illustIndex = 0;
 const RATIOS = WORKS.map(work => work.type === 'movie' ? 16 / 9 : ILLUST_RATIOS[illustIndex++]);
 const imageUrl = (index: number): string => {
   const work = WORKS[index];
-  return work.image ? new URL(work.image, document.baseURI).href : `https://i.ytimg.com/vi/${work.youtubeId}/mqdefault.jpg`;
+  return work.image ? new URL(work.image, document.baseURI).href : posterUrl(work.youtubeId ?? '', 'high');
 };
 export class WhiteboxEngine {
   private readonly scene = new THREE.Scene();
@@ -33,6 +37,7 @@ export class WhiteboxEngine {
   private layout: LayoutName | 'winding' = 'winding';
   private spaceTrial: SpaceTrial = 'current';
   private waterTrial: WaterTrial = 'current';
+  private lodTrial: LodTrial = 'adaptive';
   private debugCount = 13;
   private orderSeed: number | null = null;
   private focusFade: number[] = [];
@@ -45,7 +50,9 @@ export class WhiteboxEngine {
   private readonly observer: ResizeObserver;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
-  private readonly textures: THREE.Texture[] = [];
+  private readonly artworkTextures: ArtworkTextureManager;
+  private readonly perfMeter = new PerfMeter();
+  private lastPerf: PerfSnapshot | null = null;
   private mapCanvas?: HTMLCanvasElement;
   private paused = false;
   private selected = -1;
@@ -53,6 +60,9 @@ export class WhiteboxEngine {
   private previousTime = 0;
   private elapsed = 0;
   private frames = 0;
+  private readonly onVisibility = () => {
+    this.perfMeter.noteVisibility(document.hidden, performance.now());
+  };
 
   constructor(private readonly container: HTMLElement, private readonly stats: HTMLElement, context: WebGL2RenderingContext, canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: true });
@@ -67,7 +77,9 @@ export class WhiteboxEngine {
     if (requested === 'matte' || requested === 'glass') this.edgeFinish = requested;
     this.spaceTrial = parseSpaceTrial(params.get('debug') === '1', params.get('space'));
     this.waterTrial = parseWaterTrial(params.get('debug') === '1', params.get('water'));
+    this.lodTrial = parseLodTrial(params.get('debug') === '1', params.get('lod'));
     this.debugCount = parseDebugCount(params.get('debug') === '1', params.get('count'));
+    this.artworkTextures = new ArtworkTextureManager(WORKS, this.lodTrial, document.baseURI);
     const seed = params.get('debug') === '1' ? params.get('order') : null;
     this.orderSeed = seed !== null && seed !== '' && Number.isFinite(Number(seed)) ? Number(seed) : null;
     this.camera.position.set(0, 1.65, 5);
@@ -89,6 +101,7 @@ export class WhiteboxEngine {
     this.resize();
     this.setLayout('winding');
     this.resetView();
+    document.addEventListener('visibilitychange', this.onVisibility);
     this.renderer.setAnimationLoop((time) => this.render(time));
   }
 
@@ -105,22 +118,10 @@ export class WhiteboxEngine {
   }
 
   private addBoard(workIndex: number, ratio: number, serial = workIndex): void {
-    const loader = new THREE.TextureLoader();
     const height = 2;
     const geometry = new THREE.PlaneGeometry(height * ratio, height);
-    const texture: THREE.Texture = loader.load(imageUrl(workIndex), undefined, undefined, () => {
-      // ネットワークや画像の読み込みに失敗した場合も選択・移動できる。
-      const fallback = document.createElement('canvas');
-      fallback.width = 512; fallback.height = Math.round(512 / ratio);
-      const ctx = fallback.getContext('2d');
-      if (!ctx) return;
-      ctx.fillStyle = '#d5e0e4'; ctx.fillRect(0, 0, fallback.width, fallback.height);
-      ctx.fillStyle = '#29383e'; ctx.font = '24px sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText(WORKS[workIndex].type === 'movie' ? 'VIDEO' : 'IMAGE', fallback.width / 2, fallback.height / 2);
-      texture.image = fallback;
-      texture.needsUpdate = true;
-    });
-    texture.colorSpace = THREE.SRGBColorSpace;
+    // 表裏と Standard の鏡像は同じ Texture を参照する。解像度切替は image の差し替えで同期する。
+    const texture: THREE.Texture = this.artworkTextures.createTexture(workIndex, ratio);
     const shadeArtwork = (material: THREE.MeshBasicMaterial): void => {
       // 作品の色を大きく変えず、上からの柔らかい光を薄く加える。
       material.onBeforeCompile = shader => {
@@ -154,7 +155,6 @@ export class WhiteboxEngine {
     this.boards.push(board);
     this.geometries.push(geometry);
     this.materials.push(material, backMaterial);
-    this.textures.push(texture);
   }
 
   setQuality(quality: Quality): void { this.environment.setQuality(quality); }
@@ -170,11 +170,34 @@ export class WhiteboxEngine {
   }
   getEdgeFinish(): EdgeFinish { return this.edgeFinish; }
 
+  isFocusSettled(): boolean { return this.navigation.isFocusSettled(); }
+
+  getFocusedMeta(): { kind: string; workIndex: number; poster: string | null } | null {
+    if (this.selected < 0) return null;
+    const board = this.activeBoards[this.selected];
+    const workIndex = typeof board?.userData['workIndex'] === 'number' ? board.userData['workIndex'] as number : -1;
+    if (workIndex < 0) return null;
+    return { kind: WORKS[workIndex].type, workIndex, poster: this.getFocusedImage(this.selected + 1) };
+  }
+
+  getFocusedScreenRect(): ScreenRect | null {
+    if (this.selected < 0) return null;
+    const board = this.activeBoards[this.selected];
+    if (!board) return null;
+    this.camera.updateMatrixWorld();
+    board.updateWorldMatrix(true, false);
+    const { width, height } = boardDimensions(board);
+    const corners = [-1, 1].flatMap(x => [-1, 1].map(y => board.localToWorld(new THREE.Vector3(x * width / 2, y * height / 2, 0)).project(this.camera)));
+    const canvas = this.renderer.domElement;
+    return rectFromNdcCorners(corners, canvas.clientWidth, canvas.clientHeight);
+  }
+
   getFocusedImage(position: number): string | null {
     const board = this.activeBoards[position - 1];
     const index = typeof board?.userData['workIndex'] === 'number' ? board.userData['workIndex'] as number : -1;
     if (index < 0) return null;
     const image = (board?.material as THREE.MeshBasicMaterial).map?.image;
+    // 3D ZOOM は表示中 LOD ではなく原本、動画は高画質の静止ポスターを使う。
     return image instanceof HTMLCanvasElement ? image.toDataURL() : imageUrl(index);
   }
 
@@ -229,7 +252,17 @@ export class WhiteboxEngine {
   setWaterTrial(trial: WaterTrial): void { this.waterTrial = trial; this.environment.setWaterTrial(trial); }
   getWaterTrial(): WaterTrial { return this.waterTrial; }
   getRippleSnapshot(): ReturnType<Environment['getRippleSnapshot']> { return this.environment.getRippleSnapshot(); }
-  isFocusSettled(): boolean { return this.navigation.isFocusSettled(); }
+  setLodTrial(trial: LodTrial): void { this.lodTrial = trial; this.artworkTextures.setTrial(trial); }
+  getLodTrial(): LodTrial { return this.lodTrial; }
+  getLodSnapshot(): ArtworkLodSnapshot { return this.artworkTextures.snapshot(this.activeBoards, this.selected); }
+  startPerfMeasure(durationMs = 30000): Promise<PerfSnapshot> {
+    return this.perfMeter.start(durationMs).then(result => { this.lastPerf = result; return result; });
+  }
+  cancelPerfMeasure(reason = 'cancelled'): void {
+    const result = this.perfMeter.cancel(reason);
+    if (result) this.lastPerf = result;
+  }
+  getPerfSnapshot(): PerfSnapshot { return this.lastPerf ?? this.perfMeter.snapshot(); }
 
   setVariation(value: number): void { this.variation = value; this.rebuildLayout(); }
 
@@ -354,13 +387,30 @@ export class WhiteboxEngine {
       touring: this.navigation.isTouring(),
       transitioning: this.navigation.isTransitioning(),
     });
+    this.artworkTextures.update({
+      camera: this.camera,
+      boards: this.activeBoards,
+      selected: this.selected,
+      viewportHeight: this.container.clientHeight,
+      pixelRatio: this.renderer.getPixelRatio(),
+      now: time,
+    });
     this.renderer.render(this.scene, this.camera);
     this.drawMap();
+    const measured = this.perfMeter.sample({
+      now: time,
+      hidden: document.hidden,
+      drawCalls: this.renderer.info.render.calls,
+      textures: this.renderer.info.memory.textures,
+    });
+    if (measured) this.lastPerf = measured;
     this.elapsed += delta;
     this.frames++;
     if (this.elapsed >= 0.5) {
       const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-      this.stats.textContent = `FPS: ${(this.frames / this.elapsed).toFixed(1)} | Draw calls: ${this.renderer.info.render.calls} | ${size.x} × ${size.y} | DPR: ${this.renderer.getPixelRatio()}`;
+      const lod = this.artworkTextures.snapshot(this.activeBoards, this.selected);
+      const estimateMiB = (lod.estimatedBytes / 1024 / 1024).toFixed(2);
+      this.stats.textContent = `live FPS: ${(this.frames / this.elapsed).toFixed(1)} (非正式) | Draw calls: ${this.renderer.info.render.calls} | tex ${this.renderer.info.memory.textures} | LOD ${this.lodTrial} ~${estimateMiB} MiB | ${size.x} × ${size.y} | DPR: ${this.renderer.getPixelRatio()}`;
       this.frames = 0;
       this.elapsed = 0;
     }
@@ -442,6 +492,8 @@ export class WhiteboxEngine {
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    this.cancelPerfMeasure('disposed');
     this.observer.disconnect();
     this.input.dispose();
     this.environment.dispose();
@@ -451,7 +503,7 @@ export class WhiteboxEngine {
     this.glassEdgeMaterial.dispose();
     this.mistEnvironment.dispose();
     this.mistPmrem?.dispose();
-    this.textures.forEach(texture => texture.dispose());
+    this.artworkTextures.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();

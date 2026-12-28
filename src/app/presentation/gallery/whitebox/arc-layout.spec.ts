@@ -35,7 +35,7 @@ function separated(placements: { x: number; z: number }[], sizes: { width: numbe
 
 describe('arc layout trial', () => {
   it('keeps product defaults when debug is off', () => {
-    expect(parseSpaceTrial(false, 'arc')).toBe('current');
+    expect(parseSpaceTrial(false, 'arc')).toBe('arcfocus');
     expect(parseSpaceTrial(true, 'arc')).toBe('arc');
     expect(parseSpaceTrial(true, 'focus')).toBe('focus');
     expect(parseSpaceTrial(true, 'arcfocus')).toBe('arcfocus');
