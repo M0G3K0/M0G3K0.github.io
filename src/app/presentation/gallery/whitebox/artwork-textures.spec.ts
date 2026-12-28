@@ -98,6 +98,23 @@ describe('artwork textures', () => {
     manager.dispose();
   });
 
+  it('reports terminal poster failures with a work index, LOD and reason', async () => {
+    const movieIndex = WORKS.findIndex(work => work.type === 'movie');
+    for (const reason of ['load-error', 'unusable-poster']) {
+      const manager = new ArtworkTextureManager(WORKS, 'adaptive', 'https://example.test/', async url => {
+        if (reason === 'load-error') throw new Error('network');
+        return { src: url, naturalWidth: 120, naturalHeight: 90 } as HTMLImageElement;
+      });
+      const failures: unknown[][] = [];
+      manager.onLoadFailure = (...details) => failures.push(details);
+      const texture = manager.createTexture(movieIndex, 16 / 9);
+      await flush();
+      expect(texture.image).toBeInstanceOf(HTMLCanvasElement);
+      expect(failures).toEqual([[movieIndex, 'movie', 512, reason]]);
+      manager.dispose();
+    }
+  });
+
   it('cancels a pending original after focus is released before it arrives', async () => {
     const { loader, pending } = deferredLoader();
     const manager = new ArtworkTextureManager(WORKS, 'adaptive', 'https://example.test/', loader);

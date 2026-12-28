@@ -130,4 +130,41 @@ describe('perf meter', () => {
     expect(cancelled?.failReason).toBe('disposed');
     await expect(second).resolves.toMatchObject({ failed: true, failReason: 'disposed' });
   });
+
+  it('records near-second gaps and callback timings without excluding visible intervals', async () => {
+    const meter = new PerfMeter();
+    const done = meter.start(30000, 10);
+    meter.sample({ now: 20, hidden: false, drawCalls: 4, textures: 2, callbackMs: 8 });
+    meter.sample({ now: 1010, hidden: false, drawCalls: 4, textures: 2, callbackMs: 900 });
+    meter.sample({ now: 2011, hidden: false, drawCalls: 4, textures: 2, callbackMs: 7 });
+    const result = meter.cancel()!;
+    expect(result).toMatchObject({ foregroundMs: 1991, frames: 2, stallFrames: 1, p95FrameMs: 1001 });
+    expect(result.frameDiagnostics).toMatchObject({
+      intervalCounts: { '900–1100': 2 },
+      longIntervals: [
+        { endMs: 1000, gapMs: 990, previousCallbackMs: 8, callbackMs: 900 },
+        { endMs: 2001, gapMs: 1001, previousCallbackMs: 900, callbackMs: 7 },
+      ],
+      callbackP95Ms: 900,
+    });
+    await done;
+    meter.start();
+    expect(meter.snapshot().frameDiagnostics).toBeUndefined();
+  });
+
+  it('caps stored long intervals, preserving counts and excluding the same hidden time as before', () => {
+    const meter = new PerfMeter();
+    meter.start(70000, 0);
+    const sample = (now: number) => meter.sample({ now, hidden: false, drawCalls: 0, textures: 0 });
+    sample(0);
+    meter.noteVisibility(true, 2);
+    meter.noteVisibility(false, 5000);
+    sample(5016);
+    for (let i = 1; i <= 66; i++) sample(5016 + i * 1000);
+    const result = meter.cancel()!;
+    expect(result.stallFrames).toBe(66);
+    expect(result.frameDiagnostics?.longIntervals).toHaveLength(64);
+    expect(result.frameDiagnostics?.omittedLongIntervals).toBe(2);
+    expect(result.frameDiagnostics?.intervalCounts['900–1100']).toBe(66);
+  });
 });
