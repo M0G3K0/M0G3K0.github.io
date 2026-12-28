@@ -45,11 +45,13 @@
   color: #122028;
   font-weight: 650;
 }
-.video-play-nav:hover,
-.video-play-nav:hover .hud-label {
-  color: #122028;
-  text-decoration: underline;
-  text-underline-offset: 4px;
+@media (hover: hover) and (pointer: fine) {
+  .video-play-nav:hover,
+  .video-play-nav:hover .hud-label {
+    color: #122028;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
 }
 .video-play-nav:focus-visible {
   outline: 2px solid currentColor;

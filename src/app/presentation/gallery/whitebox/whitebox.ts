@@ -23,7 +23,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
         <div class="fallback"><p>この環境では WebGL2 を利用できません。</p><a routerLink="/">現行ギャラリーへ</a></div>
       } @else {
         <div #stats class="stats" [hidden]="!debug || hidePanel || clearZoomOpen()" aria-label="描画情報">描画を準備中…</div>
-        <div class="hud" [class.idle]="idle() && !touring()" [class.open]="profileOpen()" [class.focused]="position() > 0" [class.zoom-open]="clearZoomOpen()" [class.hud-trial-frame]="trialHudClass() === 'hud-trial-frame'" [class.hud-trial-bracket]="trialHudClass() === 'hud-trial-bracket'" [attr.inert]="clearZoomOpen() ? '' : null">
+        <div class="hud" [class.idle]="idle() && !touring()" [class.open]="profileOpen()" [class.focused]="position() > 0" [class.touring]="touring()" [class.zoom-open]="clearZoomOpen()" [class.hud-trial-frame]="trialHudClass() === 'hud-trial-frame'" [class.hud-trial-bracket]="trialHudClass() === 'hud-trial-bracket'" [attr.inert]="clearZoomOpen() ? '' : null">
           <header class="hud-header">
             <div class="wordmark"><span>MGK</span><span class="wordmark-rest">// PORTFOLIO</span></div>
             @if (position()) { <button type="button" class="pill back" (click)="command('release')"><span class="hud-label">← BACK</span></button> }
@@ -147,12 +147,14 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .hud.idle:not(:focus-within):not(.open) { opacity:.2; }
     .hud button,.hud a,.profile { pointer-events:auto; }
     .hud button { color:inherit; font:inherit; letter-spacing:inherit; background:transparent; border:0; min-height:40px; min-width:40px; padding:5px 8px; cursor:pointer; }
-    .hud button:hover,.hud button[aria-pressed=true] { text-decoration:underline; text-underline-offset:4px; }
+    .hud button[aria-pressed=true] { text-decoration:underline; text-underline-offset:4px; }
     .hud button:focus-visible,.hud a:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
     .hud button.pill { position:relative; z-index:0; color:#2a3338; background:transparent; border:0; padding:0 11px; }
     .hud button.pill::before { content:""; position:absolute; z-index:-1; left:0; right:0; top:50%; height:29px; transform:translateY(-50%); border:1px solid rgba(42,51,56,.22); border-radius:5px; background:rgba(255,255,255,.22); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); pointer-events:none; }
-    .hud button.pill:hover { text-decoration:none; }
-    .hud button.pill:hover::before { background:rgba(255,255,255,.36); }
+    @media (hover:hover) and (pointer:fine) {
+      .hud button:not(.pill):hover { text-decoration:underline; text-underline-offset:4px; }
+      .hud button.pill:hover::before { background:rgba(255,255,255,.36); }
+    }
     .hud-header { position:absolute; top:20px; left:24px; display:grid; justify-items:start; gap:6px; }
     .wordmark { display:flex; align-items:baseline; gap:.45em; font-size:13px; font-weight:600; letter-spacing:.06em; }
     .wordmark-rest { font-size:11px; font-weight:600; color:rgba(29,48,57,.58); letter-spacing:.08em; }
@@ -194,7 +196,15 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .hud.zoom-open { opacity:0 !important; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
     .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
-    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .map-clear canvas { width:68px; height:68px; } .map-legend { gap:5px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .hud.focused .work-info { bottom:112px; max-width:70%; } .hud.focused .row .tour { flex-basis:100%; } .profile { right:16px; top:80px; } }
+    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .map-clear canvas { width:68px; height:68px; } .map-legend { gap:5px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .hud.focused .work-info { bottom:112px; max-width:70%; } .hud.focused .row .tour,.hud.touring .row .tour { flex-basis:100%; } .profile { right:16px; top:80px; } }
+    @media (max-width:340px) {
+      .map-clear { top:calc(12px + env(safe-area-inset-top,0px)); }
+      .map-legend { justify-content:center; gap:7px; margin-top:6px; }
+      .controls { bottom:calc(14px + env(safe-area-inset-bottom,0px)); max-width:calc(100% - 96px); }
+      .hud.touring .controls,.hud.focused .controls { width:100%; }
+      .hud.focused .work-info { bottom:calc(118px + env(safe-area-inset-bottom,0px)); }
+      .index { bottom:calc(14px + env(safe-area-inset-bottom,0px)); }
+    }
   `,
 })
 export class Whitebox implements AfterViewInit, OnDestroy {
