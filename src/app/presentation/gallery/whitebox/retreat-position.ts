@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { boardDimensions } from './board-dimensions';
+import { LOOP } from './loop-space';
 
 /** BACK 後に作品が一段小さくなり、近くの選択肢が見える距離。入口へは戻さない。 */
 export const RETREAT = {
@@ -18,6 +19,7 @@ export type RetreatView = {
   position: THREE.Vector3;
   lookAt: THREE.Vector3;
   via?: THREE.Vector3;
+  context?: THREE.Mesh;
 };
 
 export function retreatDistance(
@@ -63,22 +65,53 @@ function standPoint(center: THREE.Vector3, away: THREE.Vector3, distance: number
   return target;
 }
 
-/** 通過扱いになっていても、板の近くには立たない。 */
-export function retreatPointClear(point: THREE.Vector3, boards: THREE.Mesh[]): boolean {
-  return boards.every(board => {
-    const local = board.worldToLocal(point.clone());
-    const width = boardDimensions(board).width;
-    return Math.abs(local.x) >= width / 2 + RETREAT.clearance || Math.abs(local.z) >= RETREAT.clearance;
-  });
+type RetreatBoard = {
+  mesh: THREE.Mesh;
+  center: THREE.Vector3;
+  inverse: THREE.Matrix4;
+  halfWidth: number;
+  corners: THREE.Vector3[];
+};
+
+function prepareBoard(mesh: THREE.Mesh): RetreatBoard {
+  mesh.updateWorldMatrix(true, false);
+  const { width, height } = boardDimensions(mesh);
+  return {
+    mesh,
+    center: new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld),
+    inverse: mesh.matrixWorld.clone().invert(),
+    halfWidth: width / 2,
+    corners: [-1, 1].flatMap(x => [-1, 1].map(y =>
+      new THREE.Vector3(x * width / 2, y * height / 2, 0).applyMatrix4(mesh.matrixWorld))),
+  };
 }
 
-export function retreatPathClear(from: THREE.Vector3, to: THREE.Vector3, boards: THREE.Mesh[], step = 0.12): boolean {
-  const count = Math.max(1, Math.ceil(from.distanceTo(to) / step));
-  const point = new THREE.Vector3();
-  for (let i = 1; i <= count; i++) {
-    if (!retreatPointClear(point.copy(from).lerp(to, i / count), boards)) return false;
+/** Test the whole segment against a padded board in its own floor plane. */
+function crossesBoard(from: THREE.Vector3, to: THREE.Vector3, board: RetreatBoard, padding: number): boolean {
+  const a = from.clone().applyMatrix4(board.inverse);
+  const b = to.clone().applyMatrix4(board.inverse);
+  let enter = 0, exit = 1;
+  for (const [start, end, extent] of [[a.x, b.x, board.halfWidth + padding], [a.z, b.z, padding]]) {
+    const delta = end - start;
+    if (Math.abs(delta) < 1e-8) {
+      if (Math.abs(start) >= extent) return false;
+      continue;
+    }
+    const first = (-extent - start) / delta;
+    const last = (extent - start) / delta;
+    enter = Math.max(enter, Math.min(first, last));
+    exit = Math.min(exit, Math.max(first, last));
+    if (enter >= exit) return false;
   }
   return true;
+}
+
+function pathClear(from: THREE.Vector3, to: THREE.Vector3, boards: RetreatBoard[]): boolean {
+  return boards.every(board => !crossesBoard(from, to, board, RETREAT.clearance));
+}
+
+export function retreatPathClear(from: THREE.Vector3, to: THREE.Vector3, boards: THREE.Mesh[]): boolean {
+  return pathClear(from, to, boards.map(prepareBoard));
 }
 
 function yawToward(from: THREE.Vector3, to: THREE.Vector3): number {
@@ -115,75 +148,78 @@ function frameLook(
   return lookFromYaw(position, boardYaw + turn);
 }
 
-const probeCamera = new THREE.PerspectiveCamera();
+type FramedBoard = { minX: number; maxX: number; minY: number; maxY: number };
 
-function projectedBoard(camera: THREE.PerspectiveCamera, position: THREE.Vector3, lookAt: THREE.Vector3, board: THREE.Mesh): { minX: number; maxX: number; minY: number; maxY: number; inFront: boolean } {
-  if (probeCamera.fov !== camera.fov || probeCamera.aspect !== camera.aspect || probeCamera.near !== camera.near || probeCamera.far !== camera.far) {
-    probeCamera.fov = camera.fov;
-    probeCamera.aspect = camera.aspect;
-    probeCamera.near = camera.near;
-    probeCamera.far = camera.far;
-    probeCamera.updateProjectionMatrix();
+function projectBoard(
+  board: RetreatBoard,
+  transform: THREE.Matrix4,
+  cameraInverse: THREE.Matrix4,
+): FramedBoard | null {
+  const at = new THREE.Vector3();
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const point of board.corners) {
+    if (at.copy(point).applyMatrix4(cameraInverse).z >= -0.1) return null;
+    at.copy(point).applyMatrix4(transform);
+    minX = Math.min(minX, at.x);
+    maxX = Math.max(maxX, at.x);
+    minY = Math.min(minY, at.y);
+    maxY = Math.max(maxY, at.y);
   }
-  probeCamera.position.copy(position);
-  probeCamera.lookAt(lookAt);
-  probeCamera.updateMatrixWorld();
-  const { width, height } = boardDimensions(board);
-  const corners = [-1, 1].flatMap(x => [-1, 1].map(y => board.localToWorld(new THREE.Vector3(x * width / 2, y * height / 2, 0)).project(probeCamera)));
-  return {
-    minX: Math.min(...corners.map(point => point.x)),
-    maxX: Math.max(...corners.map(point => point.x)),
-    minY: Math.min(...corners.map(point => point.y)),
-    maxY: Math.max(...corners.map(point => point.y)),
-    inFront: corners.every(point => point.z < 1),
-  };
+  return { minX, maxX, minY, maxY };
 }
 
-function boardFullyVisible(camera: THREE.PerspectiveCamera, position: THREE.Vector3, lookAt: THREE.Vector3, board: THREE.Mesh): boolean {
-  const box = projectedBoard(camera, position, lookAt, board);
-  return box.inFront && box.minX >= -0.92 && box.maxX <= 0.92 && box.minY >= -0.96 && box.maxY <= 0.96;
-}
-
-function boardPartlyVisible(camera: THREE.PerspectiveCamera, position: THREE.Vector3, lookAt: THREE.Vector3, board: THREE.Mesh): boolean {
-  const box = projectedBoard(camera, position, lookAt, board);
-  if (!box.inFront || box.maxY < -0.98 || box.minY > 0.98) return false;
-  const visibleWidth = Math.min(box.maxX, 0.96) - Math.max(box.minX, -0.96);
-  return visibleWidth >= 0.14;
-}
-
-function nearbyBoards(position: THREE.Vector3, board: THREE.Mesh, boards: THREE.Mesh[]): THREE.Mesh[] {
-  return boards.filter(other => other !== board && Math.hypot(other.position.x - position.x, other.position.z - position.z) <= RETREAT.neighborRange);
-}
-
-function seenNearby(camera: THREE.PerspectiveCamera, position: THREE.Vector3, lookAt: THREE.Vector3, board: THREE.Mesh, boards: THREE.Mesh[]): number {
-  return nearbyBoards(position, board, boards).filter(other => boardPartlyVisible(camera, position, lookAt, other)).length;
-}
-
-function clearHops(from: THREE.Vector3, boards: THREE.Mesh[]): THREE.Vector3[] {
-  const hops: THREE.Vector3[] = [];
-  for (let dx = -2.6; dx <= 2.6 + 1e-6; dx += 0.5) {
-    for (let dz = -2.6; dz <= 2.6 + 1e-6; dz += 0.5) {
-      if (Math.hypot(dx, dz) < 0.4) continue;
-      const via = new THREE.Vector3(from.x + dx, 1.65, from.z + dz);
-      if (retreatPathClear(from, via, boards, 0.22)) hops.push(via);
+function contextScore(
+  position: THREE.Vector3,
+  hero: FramedBoard,
+  neighbors: RetreatBoard[],
+  transform: THREE.Matrix4,
+  cameraInverse: THREE.Matrix4,
+): { value: number; board?: THREE.Mesh } {
+  let best = 0;
+  let foregroundPenalty = 0;
+  let context: THREE.Mesh | undefined;
+  for (const other of neighbors) {
+    const distance = position.distanceTo(other.center);
+    if (distance > LOOP.size / 2) continue;
+    const local = position.clone().applyMatrix4(other.inverse);
+    const surface = Math.hypot(Math.max(0, Math.abs(local.x) - other.halfWidth), local.z);
+    foregroundPenalty = Math.max(foregroundPenalty, Math.max(0, 2.4 - surface) * 35);
+    const box = projectBoard(other, transform, cameraInverse);
+    if (!box || box.maxY < -0.92 || box.minY > 0.92) continue;
+    const left = Math.max(-0.94, box.minX), right = Math.min(0.94, box.maxX);
+    const visible = right - left;
+    if (visible <= 0) continue;
+    const overlap = Math.max(0, Math.min(right, hero.maxX) - Math.max(left, hero.minX));
+    const exposed = visible - overlap;
+    const fog = Math.exp(-((distance * LOOP.fogDensity) ** 2));
+    const height = box.maxY - box.minY;
+    const contrast = Math.min(exposed, 0.3) * fog * 285;
+    if (height <= 0.95 && exposed >= 0.085 && contrast > best) {
+      best = contrast;
+      context = other.mesh;
     }
+    // A nearby board covering a large part of the frame makes BACK feel like another detail view.
+    const largeForeground = Math.max(0, height - 0.95) * Math.min(visible * 4, 1) * 30;
+    foregroundPenalty = Math.max(foregroundPenalty, largeForeground + Math.max(0, visible - 0.38) * fog * 155);
   }
-  return hops;
+  return { value: best - foregroundPenalty, board: context };
 }
 
-function retreatRoute(from: THREE.Vector3, to: THREE.Vector3, boards: THREE.Mesh[], hops?: THREE.Vector3[]): THREE.Vector3[] | null {
-  if (retreatPathClear(from, to, boards, hops ? 0.22 : 0.12)) return [to.clone()];
-  if (!hops) return null;
-  let bestVia: THREE.Vector3 | null = null;
-  let bestLength = Infinity;
-  for (const via of hops) {
-    if (!retreatPathClear(via, to, boards, 0.22)) continue;
-    const length = from.distanceTo(via) + via.distanceTo(to);
-    if (length > RETREAT.maxPath || length >= bestLength) continue;
-    bestLength = length;
-    bestVia = via;
+type RetreatCandidate = RetreatView & { frameScore: number; travel: number };
+
+function shortestVia(
+  from: THREE.Vector3,
+  to: THREE.Vector3,
+  hops: { position: THREE.Vector3; length: number }[],
+  boards: RetreatBoard[],
+): { via: THREE.Vector3; length: number } | undefined {
+  let best: { via: THREE.Vector3; length: number } | undefined;
+  for (const hop of hops) {
+    const length = hop.length + hop.position.distanceTo(to);
+    if (length > RETREAT.maxPath || length >= (best?.length ?? Infinity)) continue;
+    if (pathClear(hop.position, to, boards)) best = { via: hop.position, length };
   }
-  return bestVia ? [bestVia.clone(), to.clone()] : null;
+  return best;
 }
 
 /** 今見ている面のまま、作品寸法と画面占有から引く位置を返す。入口へは戻さない。 */
@@ -224,92 +260,86 @@ export function chooseRetreatStand(
   board: THREE.Mesh,
   boards: THREE.Mesh[],
 ): RetreatView | null {
-  const neighbors = boards.filter(other => other !== board).map(other => other.getWorldPosition(new THREE.Vector3()));
-  const view = retreatViewpoint(camera, board, neighbors);
-  const from = camera.position;
-  const center = board.getWorldPosition(new THREE.Vector3());
-  const away = from.clone().sub(center);
-  away.y = 0;
-  if (away.lengthSq() < 1e-6) away.set(0, 0, 1);
-  away.normalize();
+  const obstacles = boards.map(prepareBoard);
+  const hero = obstacles.find(other => other.mesh === board) ?? prepareBoard(board);
+  const neighbors = obstacles.filter(other => other !== hero);
+  const { position: from } = camera;
+  const { center } = hero;
+  const away = from.clone().sub(center).setY(0).normalize();
+  if (!away.lengthSq()) away.set(0, 0, 1);
   const right = new THREE.Vector3(-away.z, 0, away.x);
   const current = Math.hypot(from.x - center.x, from.z - center.z);
-  const desiredPull = Math.min(RETREAT.maxPull, Math.max(RETREAT.minPull, Math.hypot(view.position.x - from.x, view.position.z - from.z)));
-  const halfFov = horizontalHalfFov(camera);
-  const sides = [0];
-  for (let side = 0.45; side <= RETREAT.sideStep + 1e-6; side += 0.45) sides.push(side, -side);
+  const desired = camera.aspect < 0.8
+    ? Math.min(retreatDistance(camera, board, current), current + 2.6)
+    : retreatDistance(camera, board, current);
+  const turn = horizontalHalfFov(camera) * 0.24;
+  const probe = camera.clone();
+  const transform = new THREE.Matrix4();
 
-  let bestView: RetreatView | undefined;
+  let best: RetreatView | null = null;
   let bestScore = -Infinity;
-  let hops: THREE.Vector3[] | undefined;
-  const consider = (position: THREE.Vector3) => {
-    const travel = Math.hypot(position.x - from.x, position.z - from.z);
-    const next = Math.hypot(position.x - center.x, position.z - center.z);
-    if (travel < 1.15 || travel > RETREAT.maxPull + 0.8 || next < current + Math.min(desiredPull, RETREAT.minPull)) return;
-    if (!retreatPointClear(position, boards)) return;
-    const nearby = nearbyBoards(position, board, boards).map(other => other.getWorldPosition(new THREE.Vector3()));
-    let lookAt = center.clone();
-    if (!seenNearby(camera, position, lookAt, board, boards)) lookAt = frameLook(position, center, nearby, halfFov);
-    if (!boardFullyVisible(camera, position, lookAt, board)) {
-      lookAt = center.clone();
-      if (!boardFullyVisible(camera, position, lookAt, board)) return;
+  const blocked: RetreatCandidate[] = [];
+  // Search in the local viewing direction, with room for a short sideways step.
+  for (let pull = 0.35; pull <= RETREAT.maxPull; pull += 0.35) {
+    for (let step = -8; step <= 8; step++) {
+      const side = step * RETREAT.sideStep / 8;
+      const position = from.clone().addScaledVector(away, pull).addScaledVector(right, side).setY(1.65);
+      const travel = position.distanceTo(from);
+      const distance = Math.hypot(position.x - center.x, position.z - center.z);
+      if (travel > RETREAT.maxPath || distance < current + RETREAT.minPull) continue;
+      if (!pathClear(position, position, obstacles)) continue;
+      if (neighbors.some(other => crossesBoard(position, center, other, 0.06))) continue;
+
+      probe.position.copy(position);
+      let framing: RetreatCandidate | undefined;
+      for (const offset of [0, -turn, turn, -2 * turn, 2 * turn]) {
+        const lookAt = offset === 0 ? center : lookFromYaw(position, yawToward(position, center) + offset);
+        probe.lookAt(lookAt);
+        probe.updateMatrixWorld();
+        transform.multiplyMatrices(probe.projectionMatrix, probe.matrixWorldInverse);
+        const box = projectBoard(hero, transform, probe.matrixWorldInverse);
+        if (!box || box.minX < -0.88 || box.maxX > 0.88 || box.minY < -0.94 || box.maxY > 0.94) continue;
+        const context = contextScore(position, box, neighbors, transform, probe.matrixWorldInverse);
+        const frameScore = context.value
+          - Math.abs(box.minX + box.maxX) * 7
+          - Math.abs(distance - desired) * 3 - travel * 2;
+        if (!framing || frameScore > framing.frameScore) framing = { position, lookAt, frameScore, travel, context: context.board };
+      }
+      if (!framing || framing.frameScore <= bestScore) continue;
+      if (pathClear(from, position, obstacles)) {
+        best = { position, lookAt: framing.lookAt, context: framing.context };
+        bestScore = framing.frameScore;
+      } else {
+        blocked.push(framing);
+      }
     }
-    const seen = seenNearby(camera, position, lookAt, board, boards);
-    if (hops && seen < 1) return;
-    const route = retreatRoute(from, position, boards, hops);
-    if (!route) return;
-    const pathLength = route.reduce((sum, point, index) => sum + point.distanceTo(index === 0 ? from : route[index - 1]), 0);
-    if (pathLength > RETREAT.maxPath) return;
-    const workBox = projectedBoard(camera, position, lookAt, board);
-    const workCenter = (workBox.minX + workBox.maxX) / 2;
-    const closeSide = nearbyBoards(position, board, boards).some(other => {
-      const box = projectedBoard(camera, position, lookAt, other);
-      return box.inFront && Math.min(box.maxX, 1) - Math.max(box.minX, -1) > 0.55;
-    });
-    const score = seen * 36 + Math.min(seen, 2) * 8 - Math.abs(workCenter) * 12 - Math.abs(next - (current + desiredPull)) * 5 - pathLength * 1.6 - (route.length > 1 ? 1.5 : 0) - (closeSide ? 18 : 0);
-    if (score > bestScore) {
+  }
+
+  const detours = blocked.filter(candidate => candidate.frameScore - 4 > bestScore)
+    .sort((a, b) => b.frameScore - a.frameScore).slice(0, 12);
+  if (detours.length) {
+    const hops: { position: THREE.Vector3; length: number }[] = [];
+    for (let pull = 0; pull <= 2.4; pull += 0.4) {
+      for (let side = -2.8; side <= 2.8; side += 0.4) {
+        const position = from.clone().addScaledVector(away, pull).addScaledVector(right, side).setY(1.65);
+        const length = position.distanceTo(from);
+        if (length >= 0.4 && pathClear(from, position, obstacles)) hops.push({ position, length });
+      }
+    }
+    for (const candidate of detours) {
+      const detour = shortestVia(from, candidate.position, hops, obstacles);
+      if (!detour) continue;
+      const score = candidate.frameScore - 4 - (detour.length - candidate.travel) * 2;
+      if (score <= bestScore) continue;
+      best = { position: candidate.position, lookAt: candidate.lookAt, via: detour.via, context: candidate.context };
       bestScore = score;
-      bestView = route.length > 1 ? { position: position.clone(), lookAt, via: route[0] } : { position: position.clone(), lookAt };
-    }
-  };
-  for (let pull = 0.9; pull <= RETREAT.maxPull + 1e-6; pull += 0.25) {
-    for (const side of sides) {
-      const position = from.clone().addScaledVector(away, pull).addScaledVector(right, side);
-      position.y = 1.65;
-      consider(position);
     }
   }
-  const candidates: { position: THREE.Vector3; rank: number }[] = [];
-  for (let dx = -RETREAT.maxPull; dx <= RETREAT.maxPull + 1e-6; dx += 0.55) {
-    for (let dz = -RETREAT.maxPull; dz <= RETREAT.maxPull + 1e-6; dz += 0.55) {
-      const position = new THREE.Vector3(from.x + dx, 1.65, from.z + dz);
-      const travel = Math.hypot(dx, dz);
-      const next = Math.hypot(position.x - center.x, position.z - center.z);
-      if (travel < 1.15 || travel > RETREAT.maxPull + 0.8 || next < current + Math.min(desiredPull, RETREAT.minPull)) continue;
-      if (!retreatPointClear(position, boards)) continue;
-      if (!boardFullyVisible(camera, position, center, board)) continue;
-      const seen = seenNearby(camera, position, center, board, boards);
-      candidates.push({ position, rank: seen * 4 - Math.abs(next - (current + desiredPull)) - travel * 0.15 });
-    }
-  }
-  candidates.sort((a, b) => b.rank - a.rank);
-  for (const candidate of candidates.slice(0, 16)) consider(candidate.position);
-  const currentBest = bestView;
-  if (!currentBest || seenNearby(camera, currentBest.position, currentBest.lookAt, board, boards) < 1) {
-    hops = clearHops(from, boards);
-    for (const candidate of candidates.slice(0, 16)) consider(candidate.position);
-  }
-  const chosen = bestView;
-  if (chosen) {
-    const route = chosen.via ? [from, chosen.via, chosen.position] : [from, chosen.position];
-    if (route.slice(1).every((point, index) => retreatPathClear(route[index], point, boards))) return chosen;
-  }
-  for (let pull = desiredPull; pull >= 0.9 - 1e-6; pull -= 0.25) {
-    const position = from.clone().addScaledVector(away, pull);
-    position.y = 1.65;
-    if (!retreatPathClear(from, position, boards)) continue;
-    if (!boardFullyVisible(camera, position, center, board)) continue;
-    return { position, lookAt: center.clone() };
+
+  if (best) return best;
+  for (let pull = RETREAT.minPull; pull >= 0.75; pull -= 0.2) {
+    const position = from.clone().addScaledVector(away, pull).setY(1.65);
+    if (pathClear(from, position, obstacles)) return { position, lookAt: center };
   }
   return null;
 }

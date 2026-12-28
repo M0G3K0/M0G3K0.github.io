@@ -68,6 +68,13 @@ describe('retreat position', () => {
     expect(retreatPathClear(from, through, [board])).toBe(false);
   });
 
+  it('rejects a short diagonal that clips the corner of another board', () => {
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.6));
+    const from = new THREE.Vector3(1.81, 1.65, 0.81);
+    expect(retreatPathClear(from, new THREE.Vector3(2.01, 1.65, 0.61), [board])).toBe(false);
+    expect(retreatPathClear(from, new THREE.Vector3(2.01, 1.65, 0.65), [board])).toBe(true);
+  });
+
   it('steps aside when a straight pull would enter the board behind the viewer', () => {
     const camera = new THREE.PerspectiveCamera(54, 1265 / 720, 0.1, 800);
     camera.updateProjectionMatrix();

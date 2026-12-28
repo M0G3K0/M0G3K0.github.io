@@ -36,6 +36,7 @@ export class Navigation {
   private dwell = 0;
   private tourOrigin = 0;
   private tourEnd: 'last' | 'loop' = 'last';
+  private keepFocusAtTourEnd = false;
   private onSelectionChange: (index: number) => void = () => {};
   private onTourChange: (active: boolean) => void = () => {};
 
@@ -49,22 +50,25 @@ export class Navigation {
     this.transition = undefined;
     this.focused = false;
   }
-  startTour(fromIndex = 0, end: 'last' | 'loop' = 'last'): void {
+  startTour(fromIndex = 0, end: 'last' | 'loop' = 'last', keepFocusAtEnd = false): void {
     if (!this.boards.length) { this.stopTour(); return; }
     const index = Math.max(0, Math.min(this.boards.length - 1, fromIndex));
     this.touring = true;
     this.dwell = 0;
     this.tourOrigin = index;
     this.tourEnd = end;
+    this.keepFocusAtTourEnd = keepFocusAtEnd;
     this.onTourChange(true);
     if (this.selected === index && this.focused && !this.transition) return;
     this.focus(index);
   }
-  stopTour(): void {
+  stopTour(keepSettledFocus = false): void {
     if (!this.touring) return;
+    const settled = this.isFocusSettled();
     this.touring = false;
     this.transition = undefined;
-    this.focused = false;
+    this.focused = keepSettledFocus && settled;
+    if (keepSettledFocus && !settled) this.onSelectionChange(-1);
     this.onTourChange(false);
   }
 
@@ -188,10 +192,10 @@ export class Navigation {
         this.dwell = 0;
         const next = (this.selected + 1) % this.boards.length;
         if (this.tourEnd === 'loop') {
-          if (this.selected < 0 || next === this.tourOrigin) this.stopTour();
+          if (this.selected < 0 || next === this.tourOrigin) this.stopTour(this.keepFocusAtTourEnd);
           else this.focus(next);
         } else if (this.selected + 1 < this.boards.length) this.focus(this.selected + 1);
-        else this.stopTour();
+        else this.stopTour(this.keepFocusAtTourEnd);
       }
     }
   }

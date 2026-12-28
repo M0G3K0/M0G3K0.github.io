@@ -210,6 +210,18 @@ describe('Navigation', () => {
     expect(navigation.isTouring()).toBe(false);
     expect(camera.position.x).toBeCloseTo(6, 1);
   });
+  it('keeps the settled work selected when the clear tour stops', () => {
+    const { navigation } = setup();
+    navigation.startTour(0, 'last', true);
+    for (let i = 0; i < 110; i++) navigation.update(0.05);
+    expect(navigation.isTouring()).toBe(false);
+    expect(navigation.isFocusSettled()).toBe(true);
+
+    navigation.startTour(0, 'last', true);
+    navigation.stopTour(true);
+    expect(navigation.isFocusSettled()).toBe(true);
+  });
+
   it('starts from the current board and can stop after one loop', () => {
     const { camera, board, navigation } = setup();
     const second = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
