@@ -96,6 +96,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
             <label>反射 <select [value]="waterLook()" (change)="setWaterLook($any($event.target).value)">@for (option of waterLooks; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>粒子 <select [value]="dustTrial()" (change)="setDustTrial($any($event.target).value)">@for (option of dustTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>波紋 <select [value]="walkRippleTrial()" (change)="setWalkRippleTrial($any($event.target).value)">@for (option of walkRippleTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+            <label>移動 <select [value]="moveTrial()" (change)="setMoveTrial($any($event.target).value)">@for (option of moveTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>画像 <select [value]="lodTrial()" (change)="setLodTrial($any($event.target).value)">@for (option of lodTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <button type="button" (click)="startMeasure()" [disabled]="measuring()">{{ measuring() ? '計測中…' : '30秒計測' }}</button>
             <label>HUD <select [value]="hudTrial()" (change)="setHudTrial($any($event.target).value)">@for (option of hudTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
@@ -206,6 +207,12 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly waterLook = signal('ghost');
   readonly dustTrial = signal('current');
   readonly walkRippleTrial = signal('current');
+  readonly moveTrial = signal('fixed');
+  readonly moveTrials = [
+    { key: 'fixed', label: '現行: 1.8秒' },
+    { key: 'tour', label: '試作: ツアー徒歩' },
+    { key: 'all', label: '試作: 自動移動すべて徒歩' },
+  ];
   readonly lodTrial = signal<LodTrial>('baseline');
   readonly lodTrials = LOD_TRIALS;
   readonly measuring = signal(false);
@@ -278,7 +285,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); if (position) this.profileOpen.set(false); });
     this.engine.setZoomListener(() => this.openZoom());
     this.startVideoUiLoop();
-    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); this.waterMotion.set(this.engine!.getWaterMotion()); this.waterLook.set(this.engine!.getWaterLook()); this.dustTrial.set(this.engine!.getDustTrial()); this.walkRippleTrial.set(this.engine!.getWalkRippleTrial()); this.lodTrial.set(this.engine!.getLodTrial()); this.debugCount.set(String(this.engine!.getDebugCount())); });
+    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); this.waterMotion.set(this.engine!.getWaterMotion()); this.waterLook.set(this.engine!.getWaterLook()); this.dustTrial.set(this.engine!.getDustTrial()); this.walkRippleTrial.set(this.engine!.getWalkRippleTrial()); this.moveTrial.set(this.engine!.getMoveTrial()); this.lodTrial.set(this.engine!.getLodTrial()); this.debugCount.set(String(this.engine!.getDebugCount())); });
     window.addEventListener('keydown', event => {
       this.engage();
       if (event.key === 'Escape' && this.videoViewing()) { this.closeVideoMock(); return; }
@@ -314,6 +321,12 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     if (value === '9' || value === '13' || value === '17' || value === '30') {
       this.debugCount.set(value);
       this.engine?.setDebugCount(Number(value));
+    }
+  }
+  setMoveTrial(value: string): void {
+    if (value === 'fixed' || value === 'tour' || value === 'all') {
+      this.moveTrial.set(value);
+      this.engine?.setMoveTrial(value);
     }
   }
   setWaterTrial(value: string): void {

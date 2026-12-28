@@ -11,6 +11,7 @@ import { applyEntranceField, cameraTrialPose, defaultEntrancePose, parseSpaceTri
 import { applyArcLayout, arcEntrancePose, debugOrder, parseDebugCount, usesArcLayout, usesFocusTrial } from './arc-layout';
 import { approachOpacity, focusNeighborOpacity } from './focus-trial';
 import { parseDustTrial, parseWalkRippleTrial, parseWaterLook, parseWaterMotion, parseWaterTrial, type DustTrial, type WalkRippleTrial, type WaterLook, type WaterMotion, type WaterTrial } from './water-trial';
+import { parseMoveTrial, type MoveTrial } from './move-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 import { parseLodTrial, posterUrl, type LodTrial } from './artwork-lod';
 import { ArtworkTextureManager, type ArtworkLodSnapshot } from './artwork-textures';
@@ -41,6 +42,7 @@ export class WhiteboxEngine {
   private waterLook: WaterLook = 'ghost';
   private dustTrial: DustTrial = 'current';
   private walkRippleTrial: WalkRippleTrial = 'current';
+  private moveTrial: MoveTrial = 'fixed';
   private lodTrial: LodTrial = 'adaptive';
   private debugCount = 13;
   private orderSeed: number | null = null;
@@ -85,6 +87,7 @@ export class WhiteboxEngine {
     this.waterLook = parseWaterLook(params.get('debug') === '1', params.get('waterLook'));
     this.dustTrial = parseDustTrial(params.get('debug') === '1', params.get('dust'));
     this.walkRippleTrial = parseWalkRippleTrial(params.get('debug') === '1', params.get('walkRipple'));
+    this.moveTrial = parseMoveTrial(params.get('debug') === '1', params.get('move'));
     this.lodTrial = parseLodTrial(params.get('debug') === '1', params.get('lod'));
     this.debugCount = parseDebugCount(params.get('debug') === '1', params.get('count'));
     this.artworkTextures = new ArtworkTextureManager(WORKS, this.lodTrial, document.baseURI);
@@ -105,6 +108,7 @@ export class WhiteboxEngine {
     this.scene.updateMatrixWorld(true);
     this.activeBoards = [...this.boards];
     this.navigation = new Navigation(this.camera, this.activeBoards);
+    this.navigation.setMoveTrial(this.moveTrial);
     this.input = new NavigationInput(canvas, command => this.command(command), (x, y) => this.pick(x, y));
     Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none' });
     this.container.appendChild(canvas);
@@ -248,13 +252,13 @@ export class WhiteboxEngine {
   getLayoutSnapshot(): {
     aspect: number;
     fov: number;
-    camera: { x: number; y: number; z: number };
+    camera: { x: number; y: number; z: number; yaw: number };
     boards: { x: number; y: number; z: number; yaw: number; width: number; height: number }[];
   } {
     return {
       aspect: this.camera.aspect,
       fov: this.camera.fov,
-      camera: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+      camera: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z, yaw: this.camera.rotation.y },
       boards: this.activeBoards.map(board => {
         const size = boardDimensions(board);
         return { x: board.position.x, y: board.position.y, z: board.position.z, yaw: board.rotation.y, width: size.width, height: size.height };
@@ -272,6 +276,8 @@ export class WhiteboxEngine {
   setWalkRippleTrial(trial: WalkRippleTrial): void { this.walkRippleTrial = trial; this.environment.setWalkRippleTrial(trial); }
   getWalkRippleTrial(): WalkRippleTrial { return this.walkRippleTrial; }
   getWaterMotionSnapshot(): ReturnType<Environment['getWaterMotionSnapshot']> { return this.environment.getWaterMotionSnapshot(); }
+  setMoveTrial(trial: MoveTrial): void { this.moveTrial = trial; this.navigation.setMoveTrial(trial); }
+  getMoveTrial(): MoveTrial { return this.moveTrial; }
   getRippleSnapshot(): ReturnType<Environment['getRippleSnapshot']> { return this.environment.getRippleSnapshot(); }
   setLodTrial(trial: LodTrial): void { this.lodTrial = trial; this.artworkTextures.setTrial(trial); }
   getLodTrial(): LodTrial { return this.lodTrial; }
