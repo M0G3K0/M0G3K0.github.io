@@ -10,6 +10,10 @@ import {
   floorTint,
   FLOOR_RIPPLE_BAND,
   mirrorOpacity,
+  FLOOR_DRIFT,
+  floorDriftAttenuation,
+  floorDriftPhase,
+  parseWaterMotion,
   parseWaterTrial,
   reflectionMix,
   shouldSpawnFloorRipple,
@@ -28,6 +32,42 @@ describe('water trial', () => {
     expect(parseWaterTrial(true, 'ripple')).toBe('ripple');
     expect(parseWaterTrial(true, 'depth')).toBe('depth');
     expect(parseWaterTrial(true, 'floor')).toBe('floor');
+    expect(parseWaterMotion(false, 'drift')).toBe('still');
+    expect(parseWaterMotion(true, null)).toBe('still');
+    expect(parseWaterMotion(true, 'drift')).toBe('drift');
+  });
+
+  it('keeps drift periods between 10 and 20 seconds and advances phase over time', () => {
+    expect(FLOOR_DRIFT.periodX).toBeGreaterThanOrEqual(10);
+    expect(FLOOR_DRIFT.periodX).toBeLessThanOrEqual(20);
+    expect(FLOOR_DRIFT.periodZ).toBeGreaterThanOrEqual(10);
+    expect(FLOOR_DRIFT.periodZ).toBeLessThanOrEqual(20);
+    expect(FLOOR_DRIFT.periodD).toBeGreaterThanOrEqual(10);
+    expect(FLOOR_DRIFT.periodD).toBeLessThanOrEqual(20);
+    expect(FLOOR_DRIFT.periodBreath).toBeGreaterThanOrEqual(10);
+    expect(FLOOR_DRIFT.periodBreath).toBeLessThanOrEqual(20);
+    expect(new Set([FLOOR_DRIFT.periodX, FLOOR_DRIFT.periodZ, FLOOR_DRIFT.periodD, FLOOR_DRIFT.periodBreath]).size).toBe(4);
+    expect(FLOOR_DRIFT.lattice).toBeLessThan(1);
+    expect(FLOOR_DRIFT.ampX).toBeGreaterThan(FLOOR_WATER.highAmpA);
+    expect(FLOOR_DRIFT.ampX).toBeLessThan(0.008);
+    expect(FLOOR_DRIFT.ampY).toBeGreaterThan(FLOOR_WATER.highAmpY);
+    expect(FLOOR_DRIFT.ampY).toBeLessThan(0.006);
+    expect(FLOOR_DRIFT.sheen).toBeGreaterThan(FLOOR_WATER.glintStrength);
+    expect(FLOOR_DRIFT.sheen).toBeLessThan(0.045);
+    expect(FLOOR_DRIFT.floorBreath).toBeGreaterThan(0.01);
+    expect(FLOOR_DRIFT.floorBreath).toBeLessThan(0.03);
+    const start = floorDriftPhase(0);
+    const later = floorDriftPhase(8);
+    expect(later.x).toBeGreaterThan(start.x);
+    expect(later.z).toBeGreaterThan(start.z);
+    expect(later.d).toBeGreaterThan(start.d);
+    expect(later.x).not.toBeCloseTo(later.z);
+    expect(floorDriftAttenuation(0)).toBe(FLOOR_DRIFT.nearAtten);
+    expect(floorDriftAttenuation(40)).toBeCloseTo(FLOOR_DRIFT.farAtten);
+    expect(floorDriftAttenuation(20)).toBeLessThan(floorDriftAttenuation(4));
+    expect(FLOOR_WALK_RIPPLE.rings).toBe(4);
+    expect(FLOOR_WALK_RIPPLE.spawnDistance).toBe(0.9);
+    expect(FLOOR_WALK_RIPPLE.life).toBe(1.7);
   });
 
   it('makes the ripple trial finer and smaller without changing depth values', () => {

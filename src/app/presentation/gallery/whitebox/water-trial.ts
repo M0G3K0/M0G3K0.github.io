@@ -1,4 +1,5 @@
 export type WaterTrial = 'current' | 'ripple' | 'depth' | 'floor';
+export type WaterMotion = 'still' | 'drift';
 
 /** 現行の波。比較の基準値。製品プレビュー既定は floor。 */
 export const CURRENT_WATER = {
@@ -135,10 +136,49 @@ export function shouldSpawnFloorRipple(touring: boolean, transitioning: boolean)
   return touring || !transitioning;
 }
 
+/** 比較用。製品既定は静止のまま。採用値ではない。 */
+export const FLOOR_DRIFT = {
+  periodX: 13,
+  periodZ: 17,
+  periodD: 19,
+  periodBreath: 15,
+  lattice: 0.62,
+  ampX: 0.0046,
+  ampY: 0.0032,
+  sheen: 0.034,
+  floorBreath: 0.018,
+  nearAtten: 1,
+  farAtten: 0.22,
+  breathMin: 0.92,
+  breathAmp: 0.08,
+} as const;
+
 export function parseWaterTrial(debug: boolean, value: string | null): WaterTrial {
   if (!debug) return 'floor';
   if (value === 'current' || value === 'ripple' || value === 'depth' || value === 'floor') return value;
   return 'floor';
+}
+
+export function parseWaterMotion(debug: boolean, value: string | null): WaterMotion {
+  if (!debug) return 'still';
+  return value === 'drift' ? 'drift' : 'still';
+}
+
+export function floorDriftPhase(timeSec: number): { x: number; z: number; d: number; breath: number } {
+  const t = Math.max(0, timeSec);
+  const tau = Math.PI * 2;
+  const breathWave = 0.5 + 0.5 * Math.sin(t * (tau / FLOOR_DRIFT.periodBreath));
+  return {
+    x: t * (tau / FLOOR_DRIFT.periodX),
+    z: t * (tau / FLOOR_DRIFT.periodZ),
+    d: t * (tau / FLOOR_DRIFT.periodD),
+    breath: FLOOR_DRIFT.breathMin + FLOOR_DRIFT.breathAmp * breathWave,
+  };
+}
+
+export function floorDriftAttenuation(distance: number, fadeDistance = 40): number {
+  const t = Math.min(1, Math.max(0, distance / fadeDistance));
+  return FLOOR_DRIFT.nearAtten + (FLOOR_DRIFT.farAtten - FLOOR_DRIFT.nearAtten) * t;
 }
 
 export function usesFineWaves(trial: WaterTrial): boolean {
