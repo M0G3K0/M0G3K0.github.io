@@ -63,6 +63,7 @@ import { selectedIndexLabel } from './hud-index';
             <label>ゆらぎ <select #v (change)="setVariation(v.value)"><option value="1">あり</option><option value="0">なし</option></select></label><label>配置 <select #l (change)="setLayout(l.value)">@for (option of layouts; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>縁 <select #e [value]="edgeFinish()" (change)="setEdgeFinish(e.value)"><option value="glass">glass</option><option value="matte">matte</option></select></label>
             <label>空間 <select [value]="spaceTrial()" (change)="setSpaceTrial($any($event.target).value)">@for (option of spaceTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+            <label>水面 <select [value]="waterTrial()" (change)="setWaterTrial($any($event.target).value)">@for (option of waterTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <button type="button" (click)="touring() ? stopTour() : startTour()">ツアー開始・停止</button><button type="button" (click)="command('previous')">前の作品</button><button type="button" (click)="command('next')">次の作品</button><button type="button" (click)="command('release')">フォーカス解除</button><span>WASD / Q・E / ドラッグ</span>
           </div>
         }
@@ -133,6 +134,12 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly edgeFinish = signal<EdgeFinish>(this.debug && new URLSearchParams(window.location.search).get('edges') === 'matte' ? 'matte' : 'glass');
   readonly layouts = [{ key: 'winding' as const, label: 'S: 奥行き' }, ...(Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }))];
   readonly spaceTrial = signal('current');
+  readonly waterTrial = signal('current');
+  readonly waterTrials = [
+    { key: 'current', label: '現行' },
+    { key: 'ripple', label: '試作: さざ波' },
+    { key: 'depth', label: '試作: 奥行き' },
+  ];
   readonly spaceTrials = [
     { key: 'current', label: '現行' },
     { key: 'camera', label: '試作: 入口カメラ' },
@@ -152,7 +159,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.engine.setTourListener(active => this.touring.set(active));
     this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); if (position) this.profileOpen.set(false); });
     this.engine.setZoomListener(() => this.openZoom());
-    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); });
+    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); });
     window.addEventListener('keydown', event => {
       this.engage();
       if (event.key === 'Escape' && this.zoomUrl()) this.closeZoom();
@@ -174,6 +181,12 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     if (value === 'current' || value === 'camera' || value === 'field' || value === 'mist') {
       this.spaceTrial.set(value);
       this.engine?.setSpaceTrial(value);
+    }
+  }
+  setWaterTrial(value: string): void {
+    if (value === 'current' || value === 'ripple' || value === 'depth') {
+      this.waterTrial.set(value);
+      this.engine?.setWaterTrial(value);
     }
   }
   openZoom(): void {

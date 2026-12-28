@@ -8,6 +8,7 @@ import { boardDimensions } from './board-dimensions';
 import { BOARD_THICKNESS, EdgeFinish, backingMaterials, createGlassEdgeMaterial, createMatteBoardMaterial, createMistEnvironmentMap } from './board-finish';
 import { wrapBoards } from './loop-space';
 import { applyEntranceField, cameraTrialPose, defaultEntrancePose, parseSpaceTrial, type SpaceTrial } from './space-trial';
+import { parseWaterTrial, type WaterTrial } from './water-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 
 // 配置は画像の実寸比を使い、縦横を引き伸ばさない。
@@ -29,6 +30,7 @@ export class WhiteboxEngine {
   private activeBoards: THREE.Mesh[] = [];
   private layout: LayoutName | 'winding' = 'winding';
   private spaceTrial: SpaceTrial = 'current';
+  private waterTrial: WaterTrial = 'current';
   private variation = 1;
   private edgeFinish: EdgeFinish = 'glass';
   private readonly matteBoardMaterial = createMatteBoardMaterial();
@@ -59,6 +61,7 @@ export class WhiteboxEngine {
     const requested = params.get('debug') === '1' ? params.get('edges') : null;
     if (requested === 'matte' || requested === 'glass') this.edgeFinish = requested;
     this.spaceTrial = parseSpaceTrial(params.get('debug') === '1', params.get('space'));
+    this.waterTrial = parseWaterTrial(params.get('debug') === '1', params.get('water'));
     this.camera.position.set(0, 1.65, 5);
     this.camera.lookAt(0, 1, -5);
     this.makeScene();
@@ -66,6 +69,7 @@ export class WhiteboxEngine {
     const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
     this.initialQuality = selectQuality(window.devicePixelRatio || 1, navigator.hardwareConcurrency || 4, memory);
     this.environment.setQuality(this.initialQuality);
+    this.environment.setWaterTrial(this.waterTrial);
     this.scene.updateMatrixWorld(true);
     this.activeBoards = [...this.boards];
     this.navigation = new Navigation(this.camera, this.activeBoards);
@@ -181,6 +185,8 @@ export class WhiteboxEngine {
   setLayout(name: LayoutName | 'winding'): void { this.layout = name; this.rebuildLayout(); }
   setSpaceTrial(trial: SpaceTrial): void { this.spaceTrial = trial; this.environment.setMistFog(trial === 'mist'); this.resetView(); }
   getSpaceTrial(): SpaceTrial { return this.spaceTrial; }
+  setWaterTrial(trial: WaterTrial): void { this.waterTrial = trial; this.environment.setWaterTrial(trial); }
+  getWaterTrial(): WaterTrial { return this.waterTrial; }
 
   setVariation(value: number): void { this.variation = value; this.rebuildLayout(); }
 
