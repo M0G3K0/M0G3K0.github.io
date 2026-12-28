@@ -15,6 +15,7 @@ import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWI
 import { parseLodTrial, type LodTrial } from './artwork-lod';
 import { ArtworkTextureManager, type ArtworkLodSnapshot } from './artwork-textures';
 import { PerfMeter, type PerfSnapshot } from './perf-meter';
+import { rectFromNdcCorners, type ScreenRect } from './video-projection';
 
 // 配置は画像の実寸比を使い、縦横を引き伸ばさない。
 let illustIndex = 0;
@@ -169,6 +170,28 @@ export class WhiteboxEngine {
   }
   getEdgeFinish(): EdgeFinish { return this.edgeFinish; }
 
+  isFocusSettled(): boolean { return this.navigation.isFocusSettled(); }
+
+  getFocusedMeta(): { kind: string; workIndex: number; poster: string | null } | null {
+    if (this.selected < 0) return null;
+    const board = this.activeBoards[this.selected];
+    const workIndex = typeof board?.userData['workIndex'] === 'number' ? board.userData['workIndex'] as number : -1;
+    if (workIndex < 0) return null;
+    return { kind: WORKS[workIndex].type, workIndex, poster: this.getFocusedImage(this.selected + 1) };
+  }
+
+  getFocusedScreenRect(): ScreenRect | null {
+    if (this.selected < 0) return null;
+    const board = this.activeBoards[this.selected];
+    if (!board) return null;
+    this.camera.updateMatrixWorld();
+    board.updateWorldMatrix(true, false);
+    const { width, height } = boardDimensions(board);
+    const corners = [-1, 1].flatMap(x => [-1, 1].map(y => board.localToWorld(new THREE.Vector3(x * width / 2, y * height / 2, 0)).project(this.camera)));
+    const canvas = this.renderer.domElement;
+    return rectFromNdcCorners(corners, canvas.clientWidth, canvas.clientHeight);
+  }
+
   getFocusedImage(position: number): string | null {
     const board = this.activeBoards[position - 1];
     const index = typeof board?.userData['workIndex'] === 'number' ? board.userData['workIndex'] as number : -1;
@@ -229,7 +252,6 @@ export class WhiteboxEngine {
   setWaterTrial(trial: WaterTrial): void { this.waterTrial = trial; this.environment.setWaterTrial(trial); }
   getWaterTrial(): WaterTrial { return this.waterTrial; }
   getRippleSnapshot(): ReturnType<Environment['getRippleSnapshot']> { return this.environment.getRippleSnapshot(); }
-  isFocusSettled(): boolean { return this.navigation.isFocusSettled(); }
   setLodTrial(trial: LodTrial): void { this.lodTrial = trial; this.artworkTextures.setTrial(trial); }
   getLodTrial(): LodTrial { return this.lodTrial; }
   getLodSnapshot(): ArtworkLodSnapshot { return this.artworkTextures.snapshot(this.activeBoards, this.selected); }
