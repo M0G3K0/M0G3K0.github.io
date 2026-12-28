@@ -10,7 +10,7 @@ import { wrapBoards } from './loop-space';
 import { applyEntranceField, cameraTrialPose, defaultEntrancePose, parseSpaceTrial, type SpaceTrial } from './space-trial';
 import { applyArcLayout, arcEntrancePose, debugOrder, parseDebugCount, usesArcLayout, usesFocusTrial } from './arc-layout';
 import { approachOpacity, focusNeighborOpacity } from './focus-trial';
-import { parseDustTrial, parseWaterLook, parseWaterMotion, parseWaterTrial, type DustTrial, type WaterLook, type WaterMotion, type WaterTrial } from './water-trial';
+import { parseDustTrial, parseWalkRippleTrial, parseWaterLook, parseWaterMotion, parseWaterTrial, type DustTrial, type WalkRippleTrial, type WaterLook, type WaterMotion, type WaterTrial } from './water-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 import { parseLodTrial, type LodTrial } from './artwork-lod';
 import { ArtworkTextureManager, type ArtworkLodSnapshot } from './artwork-textures';
@@ -40,6 +40,7 @@ export class WhiteboxEngine {
   private waterMotion: WaterMotion = 'still';
   private waterLook: WaterLook = 'ghost';
   private dustTrial: DustTrial = 'current';
+  private walkRippleTrial: WalkRippleTrial = 'current';
   private lodTrial: LodTrial = 'adaptive';
   private debugCount = 13;
   private orderSeed: number | null = null;
@@ -83,6 +84,7 @@ export class WhiteboxEngine {
     this.waterMotion = parseWaterMotion(params.get('debug') === '1', params.get('waterMotion'));
     this.waterLook = parseWaterLook(params.get('debug') === '1', params.get('waterLook'));
     this.dustTrial = parseDustTrial(params.get('debug') === '1', params.get('dust'));
+    this.walkRippleTrial = parseWalkRippleTrial(params.get('debug') === '1', params.get('walkRipple'));
     this.lodTrial = parseLodTrial(params.get('debug') === '1', params.get('lod'));
     this.debugCount = parseDebugCount(params.get('debug') === '1', params.get('count'));
     this.artworkTextures = new ArtworkTextureManager(WORKS, this.lodTrial, document.baseURI);
@@ -99,6 +101,7 @@ export class WhiteboxEngine {
     this.environment.setWaterMotion(this.waterMotion);
     this.environment.setWaterLook(this.waterLook);
     this.environment.setDustTrial(this.dustTrial);
+    this.environment.setWalkRippleTrial(this.walkRippleTrial);
     this.scene.updateMatrixWorld(true);
     this.activeBoards = [...this.boards];
     this.navigation = new Navigation(this.camera, this.activeBoards);
@@ -266,6 +269,8 @@ export class WhiteboxEngine {
   getWaterLook(): WaterLook { return this.waterLook; }
   setDustTrial(trial: DustTrial): void { this.dustTrial = trial; this.environment.setDustTrial(trial); }
   getDustTrial(): DustTrial { return this.dustTrial; }
+  setWalkRippleTrial(trial: WalkRippleTrial): void { this.walkRippleTrial = trial; this.environment.setWalkRippleTrial(trial); }
+  getWalkRippleTrial(): WalkRippleTrial { return this.walkRippleTrial; }
   getWaterMotionSnapshot(): ReturnType<Environment['getWaterMotionSnapshot']> { return this.environment.getWaterMotionSnapshot(); }
   getRippleSnapshot(): ReturnType<Environment['getRippleSnapshot']> { return this.environment.getRippleSnapshot(); }
   setLodTrial(trial: LodTrial): void { this.lodTrial = trial; this.artworkTextures.setTrial(trial); }
