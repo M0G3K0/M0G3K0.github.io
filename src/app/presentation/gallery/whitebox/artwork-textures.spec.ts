@@ -143,6 +143,49 @@ describe('artwork textures', () => {
     manager.dispose();
   });
 
+  it('drops unused cache entries over the byte cap and keeps the live image', async () => {
+    const manager = new ArtworkTextureManager(WORKS, 'adaptive', 'https://example.test/', async url => ({
+      src: url, naturalWidth: 4000, naturalHeight: 4000,
+    }) as HTMLImageElement);
+    const texture = manager.createTexture(0, 2360 / 1640);
+    await flush();
+    const camera = new THREE.PerspectiveCamera(54, 1.5, 0.1, 800);
+    camera.position.set(0, 1.65, 5);
+    const board = boardWith(texture, 0, 3.2);
+    manager.update({ camera, boards: [board], selected: 0, viewportHeight: 720, pixelRatio: 1.5, now: 50 });
+    await flush();
+    const snap = manager.snapshot([board], 0);
+    expect(snap.slots[0].lod).toBe('original');
+    expect((texture.image as HTMLImageElement).src).toContain('img/rin01.jpg');
+    expect(snap.cacheBytes).toBeLessThanOrEqual(96 * 1024 * 1024);
+    expect(snap.cacheEntries).toBe(1);
+    manager.dispose();
+  });
+
+  it('ignores a late original after the trial is switched to 512', async () => {
+    const { loader, pending } = deferredLoader();
+    const manager = new ArtworkTextureManager(WORKS, 'adaptive', 'https://example.test/', loader);
+    const texture = manager.createTexture(0, 2360 / 1640);
+    pending[0].resolve(fakeImage(pending[0].url));
+    await flush();
+    const camera = new THREE.PerspectiveCamera(54, 1.5, 0.1, 800);
+    camera.position.set(0, 1.65, 5);
+    manager.update({
+      camera, boards: [boardWith(texture, 0, 3.2)], selected: 0, viewportHeight: 720, pixelRatio: 1.5, now: 50,
+    });
+    const original = pending.find(item => item.url.includes('img/rin01.jpg') && !item.url.includes('/lod/'));
+    expect(original).toBeTruthy();
+    manager.setTrial('512');
+    const low = pending[pending.length - 1];
+    expect(low.url).toContain('img/lod/512/rin01.jpg');
+    low.resolve(fakeImage(low.url));
+    await flush();
+    original!.resolve(fakeImage(original!.url));
+    await flush();
+    expect((texture.image as HTMLImageElement).src).toContain('img/lod/512/rin01.jpg');
+    manager.dispose();
+  });
+
   it('does not fetch movie or music, only the existing poster url', async () => {
     const urls: string[] = [];
     const movieIndex = WORKS.findIndex(work => work.type === 'movie');
