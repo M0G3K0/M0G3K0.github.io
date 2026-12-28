@@ -4,6 +4,7 @@ import { LAYOUTS, LayoutName } from './layouts';
 import { Quality } from './environment';
 import { WhiteboxEngine } from './whitebox-engine';
 import { EdgeFinish } from './board-finish';
+import { selectedIndexLabel } from './hud-index';
 
 @Component({
   selector: 'app-whitebox',
@@ -43,7 +44,9 @@ import { EdgeFinish } from './board-finish';
               }
             </div>
           </nav>
-          <div class="index" aria-live="polite"><span>{{ position() ? (position() < 10 ? '0' + position() : position()) : '—' }}</span> / {{ total() }}</div>
+          @if (indexLabel()) {
+            <div class="index" aria-live="polite"><span>{{ position() < 10 ? '0' + position() : position() }}</span> / {{ total() }}</div>
+          }
         </div>
         @if (zoomUrl()) {
           <div class="zoom" role="dialog" aria-modal="true" aria-label="画像の拡大">
@@ -125,6 +128,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly title = signal('');
   readonly kind = signal('');
   readonly debug = new URLSearchParams(window.location.search).get('debug') === '1';
+  indexLabel(): string | null { return selectedIndexLabel(this.position(), this.total()); }
   readonly edgeFinish = signal<EdgeFinish>(this.debug && new URLSearchParams(window.location.search).get('edges') === 'matte' ? 'matte' : 'glass');
   readonly layouts = [{ key: 'winding' as const, label: 'S: 奥行き' }, ...(Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }))];
   private timer?: ReturnType<typeof setTimeout>;
