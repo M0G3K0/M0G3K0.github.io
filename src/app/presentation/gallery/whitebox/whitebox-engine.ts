@@ -14,6 +14,8 @@ import { parseWaterTrial, type WaterTrial } from './water-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 import { parseLodTrial, posterUrl, type LodTrial } from './artwork-lod';
 import { parseBackTrial, parseTourEndTrial, parseUiStateTrial, type BackTrial, type TourEndTrial, type UiStateTrial } from './ui-state-trial';
+import { findPath } from './pathfinding';
+import { retreatPosition } from './retreat-position';
 import { ArtworkTextureManager, type ArtworkLodSnapshot } from './artwork-textures';
 import { PerfMeter, type PerfSnapshot } from './perf-meter';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
@@ -346,7 +348,31 @@ export class WhiteboxEngine {
     this.navigation.reset(view.position, view.target);
   }
 
-  command(command: Command): void { if (!this.paused) this.navigation.command(command); }
+  command(command: Command): void {
+    if (this.paused) return;
+    if (command.type === 'release' && this.uiState === 'clear' && this.backTrial === 'pull' && this.selected >= 0) {
+      const board = this.activeBoards[this.selected];
+      this.navigation.command({ type: 'release' });
+      if (board) {
+        const target = this.safeRetreat(board);
+        if (target) this.navigation.command({ type: 'walk', position: target });
+      }
+      return;
+    }
+    this.navigation.command(command);
+  }
+
+  private safeRetreat(board: THREE.Mesh): THREE.Vector3 | null {
+    const desired = retreatPosition(this.camera, board);
+    const from = this.camera.position;
+    for (const t of [1, 0.75, 0.5, 0.35]) {
+      const candidate = from.clone().lerp(desired, t);
+      candidate.y = 1.65;
+      const path = findPath(from, candidate, this.activeBoards);
+      if (path && path[path.length - 1].distanceTo(candidate) <= 0.15) return candidate;
+    }
+    return null;
+  }
 
   private pick(x: number, y: number): void {
     const rect = this.renderer.domElement.getBoundingClientRect();
