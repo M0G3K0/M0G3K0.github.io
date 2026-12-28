@@ -10,11 +10,16 @@ import {
   floorTint,
   FLOOR_RIPPLE_BAND,
   mirrorOpacity,
+  DUST_MODEST,
   FLOOR_DRIFT,
+  FLOOR_MELT,
   floorDriftAttenuation,
   floorDriftPhase,
+  parseDustTrial,
+  parseWaterLook,
   parseWaterMotion,
   parseWaterTrial,
+  usesMeltLook,
   reflectionMix,
   shouldSpawnFloorRipple,
   walkRippleBandRadius,
@@ -35,6 +40,30 @@ describe('water trial', () => {
     expect(parseWaterMotion(false, 'drift')).toBe('still');
     expect(parseWaterMotion(true, null)).toBe('still');
     expect(parseWaterMotion(true, 'drift')).toBe('drift');
+    expect(parseWaterLook(false, 'melt')).toBe('ghost');
+    expect(parseWaterLook(false, 'soft')).toBe('ghost');
+    expect(parseWaterLook(true, null)).toBe('ghost');
+    expect(parseWaterLook(true, 'melt')).toBe('melt');
+    expect(parseWaterLook(true, 'soft')).toBe('soft');
+    expect(parseDustTrial(false, 'off')).toBe('current');
+    expect(parseDustTrial(true, null)).toBe('current');
+    expect(parseDustTrial(true, 'nearoff')).toBe('nearoff');
+    expect(parseDustTrial(true, 'off')).toBe('off');
+    expect(parseDustTrial(true, 'modest')).toBe('modest');
+  });
+
+  it('keeps melt and soft comparison taps far below the ghost offsets', () => {
+    expect(usesMeltLook('ghost')).toBe(false);
+    expect(usesMeltLook('melt')).toBe(true);
+    expect(usesMeltLook('soft')).toBe(true);
+    expect(FLOOR_MELT.highSoft * 2.2).toBeLessThan(FLOOR_WATER.highBlur);
+    expect(FLOOR_MELT.highSoft * 2.2).toBeLessThan(FLOOR_WATER.highBlurV);
+    expect(FLOOR_MELT.mirrorSoft * 1.4).toBeLessThan(FLOOR_WATER.mirrorBlur);
+    expect(FLOOR_MELT.keepNear).toBeLessThan(0.3);
+    expect(FLOOR_MELT.mirrorKeepFar).toBeLessThan(0.2);
+    expect(FLOOR_MELT.fadeEnd).toBeGreaterThan(FLOOR_MELT.fadeStart);
+    expect(DUST_MODEST.opacity).toBeLessThan(0.28);
+    expect(DUST_MODEST.size).toBeLessThan(0.035);
   });
 
   it('keeps drift periods between 10 and 20 seconds and advances phase over time', () => {

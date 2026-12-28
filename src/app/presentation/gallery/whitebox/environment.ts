@@ -5,7 +5,9 @@ import {
   CURRENT_WALK_RIPPLE,
   CURRENT_WATER,
   DEPTH_WATER,
+  DUST_MODEST,
   FLOOR_DRIFT,
+  FLOOR_MELT,
   FLOOR_WALK_RIPPLE,
   FLOOR_WATER,
   RIPPLE_WATER,
@@ -13,6 +15,9 @@ import {
   shouldSpawnFloorRipple,
   usesFineWaves,
   usesFloorDepth,
+  usesMeltLook,
+  type DustTrial,
+  type WaterLook,
   type WaterMotion,
   type WaterTrial,
 } from './water-trial';
@@ -35,25 +40,37 @@ function depthWater(trial: WaterTrial) {
   return trial === 'floor' ? FLOOR_WATER : DEPTH_WATER;
 }
 
-function floorReflectorSample(drift: boolean): string {
+function floorReflectorBase(look: WaterLook): string {
+  if (look === 'melt') return 'texture2DProj(tDiffuse, waveUv)';
+  if (look === 'soft') {
+    const near = FLOOR_MELT.highSoft.toFixed(4);
+    const mid = (FLOOR_MELT.highSoft * 1.4).toFixed(4);
+    const far = (FLOOR_MELT.highSoft * 2.2).toFixed(4);
+    return `(texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${near} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${near} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv + vec4(0.0, ${mid} * vUv.w, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(0.0, ${mid} * vUv.w, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv + vec4(0.0, ${far} * vUv.w, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(0.0, ${far} * vUv.w, 0.0, 0.0))) / 8.0`;
+  }
   const taps = [1, 2.2, 3.6];
   const vertical = taps.map(scale => {
     const offset = (FLOOR_WATER.highBlurV * scale).toFixed(4);
     return `texture2DProj(tDiffuse, waveUv + vec4(0.0, ${offset} * vUv.w, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(0.0, ${offset} * vUv.w, 0.0, 0.0))`;
   }).join(' + ');
+  return `(texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${FLOOR_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${FLOOR_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + ${vertical}) / 10.0`;
+}
+
+function floorReflectorSample(drift: boolean, look: WaterLook): string {
   const freqX = (FLOOR_WATER.highFreqA / 180).toFixed(3);
   const freqZ = (FLOOR_WATER.highFreqY / 220).toFixed(3);
   const swayZ = (FLOOR_WATER.highFreqB / 240).toFixed(3);
   const swayX = (FLOOR_WATER.highFreqY / 200).toFixed(3);
   const swayD = (FLOOR_WATER.highFreqA / 260).toFixed(3);
+  const base = floorReflectorBase(look);
   if (!drift) {
-    return `vec4 waveUv = vUv; float wave = sin(waterWorld.x * ${freqX} + waterWorld.z * ${freqZ}); float sway = sin(waterWorld.z * ${swayZ}) + 0.45 * sin(waterWorld.x * ${swayX} + waterWorld.z * ${swayD}); waveUv.y += wave * ${FLOOR_WATER.highAmpY} * vUv.w; waveUv.x += sway * ${FLOOR_WATER.highAmpA} * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${FLOOR_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${FLOOR_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + ${vertical}) / 10.0;`;
+    return `vec4 waveUv = vUv; float wave = sin(waterWorld.x * ${freqX} + waterWorld.z * ${freqZ}); float sway = sin(waterWorld.z * ${swayZ}) + 0.45 * sin(waterWorld.x * ${swayX} + waterWorld.z * ${swayD}); waveUv.y += wave * ${FLOOR_WATER.highAmpY} * vUv.w; waveUv.x += sway * ${FLOOR_WATER.highAmpA} * vUv.w; vec4 base = ${base};`;
   }
   const speedX = (Math.PI * 2 / FLOOR_DRIFT.periodX).toFixed(6);
   const speedZ = (Math.PI * 2 / FLOOR_DRIFT.periodZ).toFixed(6);
   const speedD = (Math.PI * 2 / FLOOR_DRIFT.periodD).toFixed(6);
   const speedB = (Math.PI * 2 / FLOOR_DRIFT.periodBreath).toFixed(6);
-  return `vec4 waveUv = vUv; float waterDist = clamp(distance(cameraPosition.xz, waterWorld.xz) / ${FLOOR_WATER.fadeDistance.toFixed(1)}, 0.0, 1.0); float atten = mix(${FLOOR_DRIFT.nearAtten.toFixed(2)}, ${FLOOR_DRIFT.farAtten.toFixed(2)}, waterDist); float breath = ${FLOOR_DRIFT.breathMin.toFixed(2)} + ${FLOOR_DRIFT.breathAmp.toFixed(2)} * (0.5 + 0.5 * sin(waterTime * ${speedB})); float wave = sin(waterWorld.x * ${freqX} + waterWorld.z * ${freqZ} + waterTime * ${speedX}); float sway = sin(waterWorld.z * ${swayZ} + waterTime * ${speedZ}) + 0.45 * sin(waterWorld.x * ${swayX} + waterWorld.z * ${swayD} - waterTime * ${speedD}); float driftX = sin(waterTime * ${speedX} + waterWorld.z * 0.18); float driftY = sin(waterTime * ${speedZ} - waterWorld.x * 0.14); waveUv.y += (wave * ${FLOOR_WATER.highAmpY} * ${FLOOR_DRIFT.lattice.toFixed(2)} + driftY * ${FLOOR_DRIFT.ampY}) * atten * breath * vUv.w; waveUv.x += (sway * ${FLOOR_WATER.highAmpA} * ${FLOOR_DRIFT.lattice.toFixed(2)} + driftX * ${FLOOR_DRIFT.ampX}) * atten * breath * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${FLOOR_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${FLOOR_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + ${vertical}) / 10.0;`;
+  return `vec4 waveUv = vUv; float waterDist = clamp(distance(cameraPosition.xz, waterWorld.xz) / ${FLOOR_WATER.fadeDistance.toFixed(1)}, 0.0, 1.0); float atten = mix(${FLOOR_DRIFT.nearAtten.toFixed(2)}, ${FLOOR_DRIFT.farAtten.toFixed(2)}, waterDist); float breath = ${FLOOR_DRIFT.breathMin.toFixed(2)} + ${FLOOR_DRIFT.breathAmp.toFixed(2)} * (0.5 + 0.5 * sin(waterTime * ${speedB})); float wave = sin(waterWorld.x * ${freqX} + waterWorld.z * ${freqZ} + waterTime * ${speedX}); float sway = sin(waterWorld.z * ${swayZ} + waterTime * ${speedZ}) + 0.45 * sin(waterWorld.x * ${swayX} + waterWorld.z * ${swayD} - waterTime * ${speedD}); float driftX = sin(waterTime * ${speedX} + waterWorld.z * 0.18); float driftY = sin(waterTime * ${speedZ} - waterWorld.x * 0.14); waveUv.y += (wave * ${FLOOR_WATER.highAmpY} * ${FLOOR_DRIFT.lattice.toFixed(2)} + driftY * ${FLOOR_DRIFT.ampY}) * atten * breath * vUv.w; waveUv.x += (sway * ${FLOOR_WATER.highAmpA} * ${FLOOR_DRIFT.lattice.toFixed(2)} + driftX * ${FLOOR_DRIFT.ampX}) * atten * breath * vUv.w; vec4 base = ${base};`;
 }
 
 function linearFog(color: THREE.Color): string {
@@ -118,6 +135,8 @@ export class Environment {
   private quality: Quality = 'standard';
   private waterTrial: WaterTrial = 'current';
   private waterMotion: WaterMotion = 'still';
+  private waterLook: WaterLook = 'ghost';
+  private dustTrial: DustTrial = 'current';
   private waterTime = 0;
   private waterClockLast = 0;
   private floorUniforms: { waterTime?: { value: number } } | null = null;
@@ -136,7 +155,7 @@ export class Environment {
     const reflectorMaterial = this.reflector.material as THREE.ShaderMaterial;
     this.reflectorVertex = reflectorMaterial.vertexShader;
     this.reflectorFragment = reflectorMaterial.fragmentShader;
-    this.floorMaterial.customProgramCacheKey = () => `floor-${this.waterTrial}-${this.waterMotion}`;
+    this.floorMaterial.customProgramCacheKey = () => `floor-${this.waterTrial}-${this.waterMotion}-${this.waterLook}`;
     this.floorMaterial.onBeforeCompile = shader => {
       this.patchFloor(shader);
       if (this.usesFloorDrift()) {
@@ -216,7 +235,7 @@ export class Environment {
       this.shadowMaterials.push(shadowMaterial);
       const source = board.material as THREE.MeshBasicMaterial;
       const material = new THREE.MeshBasicMaterial({ map: source.map, side: THREE.DoubleSide, transparent: true, opacity: 0.26, depthWrite: false });
-      material.customProgramCacheKey = () => `mirror-${this.waterTrial}-${this.waterMotion}`;
+      material.customProgramCacheKey = () => `mirror-${this.waterTrial}-${this.waterMotion}-${this.waterLook}`;
       material.onBeforeCompile = shader => {
         this.patchMirror(shader);
         if (this.usesFloorDrift()) {
@@ -279,20 +298,55 @@ export class Environment {
 
   getWaterMotion(): WaterMotion { return this.waterMotion; }
 
+  setWaterLook(look: WaterLook): void {
+    if (this.waterLook === look) return;
+    this.waterLook = look;
+    this.floorUniforms = null;
+    this.mirrorUniforms.length = 0;
+    this.applyReflectorTrial();
+    this.floorMaterial.needsUpdate = true;
+    this.mirrorMaterials.forEach(material => { material.needsUpdate = true; });
+  }
+
+  getWaterLook(): WaterLook { return this.waterLook; }
+
+  setDustTrial(trial: DustTrial): void {
+    this.dustTrial = trial;
+    this.applyDust();
+  }
+
+  getDustTrial(): DustTrial { return this.dustTrial; }
+
   getWaterMotionSnapshot(): {
     motion: WaterMotion;
     trial: WaterTrial;
+    look: WaterLook;
+    dust: DustTrial;
     time: number;
     phase: { x: number; z: number; d: number; breath: number };
     quality: Quality;
+    nearVisible: boolean;
+    farVisible: boolean;
   } {
     return {
       motion: this.usesFloorDrift() ? 'drift' : 'still',
       trial: this.waterTrial,
+      look: this.waterLook,
+      dust: this.dustTrial,
       time: this.waterTime,
       phase: floorDriftPhase(this.waterTime),
       quality: this.quality,
+      nearVisible: this.nearParticles.visible,
+      farVisible: this.particles.visible,
     };
+  }
+
+  private applyDust(): void {
+    this.nearParticles.visible = this.dustTrial === 'current';
+    this.particles.visible = this.dustTrial !== 'off';
+    const modest = this.dustTrial === 'modest';
+    this.particleMaterial.size = modest ? DUST_MODEST.size : 0.035;
+    this.particleMaterial.opacity = modest ? DUST_MODEST.opacity : 0.28;
   }
 
   private usesFloorDrift(): boolean {
@@ -347,7 +401,7 @@ export class Environment {
     const blur = this.waterTrial === 'floor' ? FLOOR_WATER.highBlur : wave.highBlur;
     const drift = this.usesFloorDrift();
     const waveLine = this.waterTrial === 'floor'
-      ? floorReflectorSample(drift)
+      ? floorReflectorSample(drift, this.waterLook)
       : horizontal
         ? `vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.y += (sin(y * ${wave.highFreqA}.0) * ${wave.highAmpY} + sin(y * ${wave.highFreqB}.0) * ${wave.highAmpB}) * vUv.w; waveUv.x += sin(y * ${wave.highFreqY}.0) * ${wave.highAmpA} * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${blur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${blur} * vUv.w, 0.0, 0.0, 0.0))) / 4.0;`
         : `vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.x += (sin(y * ${CURRENT_WATER.highFreqA}.0) * ${CURRENT_WATER.highAmpA} + sin(y * ${CURRENT_WATER.highFreqB}.0) * ${CURRENT_WATER.highAmpB}) * vUv.w; waveUv.y += sin(y * ${CURRENT_WATER.highFreqY}.0) * ${CURRENT_WATER.highAmpY} * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${CURRENT_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${CURRENT_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0))) / 4.0;`;
@@ -364,7 +418,10 @@ export class Environment {
         ? `mix(vec3(dot(base.rgb, vec3(0.299, 0.587, 0.114))), base.rgb, ${FLOOR_WATER.reflectionChroma.toFixed(2)})`
         : 'base.rgb';
       const reflectionMixExpr = `mix(${spec.highMixNear.toFixed(3)}, ${spec.highMixFar.toFixed(3)}, smoothstep(${spec.fadeStartHigh.toFixed(2)}, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)))`;
-      blend = `mix( mix( color * vec3(${spec.floorNear.join(', ')}), color * vec3(${spec.floorFar.join(', ')}), smoothstep(${spec.fadeStartFloor.toFixed(2)}, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)) ), ${reflection}, ${reflectionMixExpr} ) + ${glint}`;
+      const meltKeep = this.waterTrial === 'floor' && usesMeltLook(this.waterLook)
+        ? ` * mix(${FLOOR_MELT.keepNear.toFixed(2)}, 1.0, smoothstep(${FLOOR_MELT.fadeStart.toFixed(2)}, ${FLOOR_MELT.fadeEnd.toFixed(2)}, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)))`
+        : '';
+      blend = `mix( mix( color * vec3(${spec.floorNear.join(', ')}), color * vec3(${spec.floorFar.join(', ')}), smoothstep(${spec.fadeStartFloor.toFixed(2)}, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)) ), ${reflection}, (${reflectionMixExpr})${meltKeep} ) + ${glint}`;
     }
     let fragment = this.reflectorFragment.replace('vec4 base = texture2DProj( tDiffuse, vUv );', waveLine).replace('blendOverlay( base.rgb, color )', blend);
     if (usesFloorDepth(this.waterTrial)) fragment = fragment.replace('varying vec4 vUv;', 'varying vec4 vUv;\n\t\tvarying vec3 waterWorld;');
@@ -429,11 +486,17 @@ export class Environment {
     const bands = this.waterTrial === 'floor'
       ? `float bands = mix(0.90, 1.0, smoothstep(-0.20, 0.85, sin(waterMirrorWorld.x * 1.4 + waterMirrorWorld.z * 1.1${bandPhase})));`
       : 'float bands = mix(0.62, 1.0, smoothstep(-0.45, 0.75, sin(vMapUv.y * 230.0 + sin(vMapUv.x * 11.0))));';
+    const meltMirror = this.waterTrial === 'floor' && usesMeltLook(this.waterLook);
     const vertical = this.waterTrial === 'floor'
-      ? `sampledDiffuseColor.a *= mix(0.46, 1.0, smoothstep(0.0, 0.72, vMapUv.y)); sampledDiffuseColor.rgb = mix(vec3(dot(sampledDiffuseColor.rgb, vec3(0.299, 0.587, 0.114))), sampledDiffuseColor.rgb, ${FLOOR_WATER.reflectionChroma.toFixed(2)});`
+      ? `sampledDiffuseColor.a *= mix(${meltMirror ? FLOOR_MELT.mirrorKeepFar.toFixed(2) : '0.46'}, 1.0, smoothstep(0.0, ${meltMirror ? '0.88' : '0.72'}, vMapUv.y)); sampledDiffuseColor.rgb = mix(vec3(dot(sampledDiffuseColor.rgb, vec3(0.299, 0.587, 0.114))), sampledDiffuseColor.rgb, ${FLOOR_WATER.reflectionChroma.toFixed(2)});`
       : '';
+    const soft = FLOOR_MELT.mirrorSoft;
     const sample = this.waterTrial === 'floor'
-      ? `vec4 sampledDiffuseColor = (texture2D(map, clamp(waterUv, 0.0, 1.0)) * 2.0 + texture2D(map, clamp(waterUv + vec2(${blur}, 0.0), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(${blur}, 0.0), 0.0, 1.0)) + texture2D(map, clamp(waterUv + vec2(0.0, ${(blur * 1.6).toFixed(4)}), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(0.0, ${(blur * 1.6).toFixed(4)}), 0.0, 1.0)) + texture2D(map, clamp(waterUv + vec2(0.0, ${(blur * 3.0).toFixed(4)}), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(0.0, ${(blur * 3.0).toFixed(4)}), 0.0, 1.0)) + texture2D(map, clamp(waterUv + vec2(0.0, ${(blur * 4.6).toFixed(4)}), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(0.0, ${(blur * 4.6).toFixed(4)}), 0.0, 1.0))) / 10.0;`
+      ? this.waterLook === 'melt'
+        ? 'vec4 sampledDiffuseColor = texture2D(map, clamp(waterUv, 0.0, 1.0));'
+        : this.waterLook === 'soft'
+          ? `vec4 sampledDiffuseColor = (texture2D(map, clamp(waterUv, 0.0, 1.0)) * 2.0 + texture2D(map, clamp(waterUv + vec2(${soft.toFixed(4)}, 0.0), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(${soft.toFixed(4)}, 0.0), 0.0, 1.0)) + texture2D(map, clamp(waterUv + vec2(0.0, ${(soft * 1.4).toFixed(4)}), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(0.0, ${(soft * 1.4).toFixed(4)}), 0.0, 1.0))) / 6.0;`
+          : `vec4 sampledDiffuseColor = (texture2D(map, clamp(waterUv, 0.0, 1.0)) * 2.0 + texture2D(map, clamp(waterUv + vec2(${blur}, 0.0), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(${blur}, 0.0), 0.0, 1.0)) + texture2D(map, clamp(waterUv + vec2(0.0, ${(blur * 1.6).toFixed(4)}), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(0.0, ${(blur * 1.6).toFixed(4)}), 0.0, 1.0)) + texture2D(map, clamp(waterUv + vec2(0.0, ${(blur * 3.0).toFixed(4)}), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(0.0, ${(blur * 3.0).toFixed(4)}), 0.0, 1.0)) + texture2D(map, clamp(waterUv + vec2(0.0, ${(blur * 4.6).toFixed(4)}), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(0.0, ${(blur * 4.6).toFixed(4)}), 0.0, 1.0))) / 10.0;`
       : `vec4 sampledDiffuseColor = (texture2D(map, clamp(waterUv, 0.0, 1.0)) * 2.0 + texture2D(map, clamp(waterUv + vec2(${blur}, 0.0), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(${blur}, 0.0), 0.0, 1.0))) / 4.0;`;
     const mirrorPhase = drift ? ` + waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodD).toFixed(6)}` : '';
     const mirrorDrift = drift
@@ -486,6 +549,7 @@ export class Environment {
     this.mirrored.visible = quality === 'standard';
     this.particles.geometry.setDrawRange(0, COUNTS[quality]);
     this.nearParticles.geometry.setDrawRange(0, quality === 'high' ? 150 : quality === 'standard' ? 80 : 25);
+    this.applyDust();
   }
   update(boards: THREE.Mesh[], camera: THREE.Camera, delta: number, motion: { touring?: boolean; transitioning?: boolean } = {}): void {
     this.sky.position.copy(camera.position);

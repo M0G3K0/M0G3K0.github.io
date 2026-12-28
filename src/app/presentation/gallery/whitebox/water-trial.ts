@@ -1,5 +1,9 @@
 export type WaterTrial = 'current' | 'ripple' | 'depth' | 'floor';
 export type WaterMotion = 'still' | 'drift';
+/** 比較用。製品と debug 既定は ghost（現行の離散タップ）。melt / soft は debug だけ。 */
+export type WaterLook = 'ghost' | 'melt' | 'soft';
+/** 比較用。製品と debug 既定は現行粒子。off が完全なし。 */
+export type DustTrial = 'current' | 'nearoff' | 'off' | 'modest';
 
 /** 現行の波。比較の基準値。製品プレビュー既定は floor。 */
 export const CURRENT_WATER = {
@@ -162,6 +166,38 @@ export function parseWaterTrial(debug: boolean, value: string | null): WaterTria
 export function parseWaterMotion(debug: boolean, value: string | null): WaterMotion {
   if (!debug) return 'still';
   return value === 'drift' ? 'drift' : 'still';
+}
+
+/** 縦に溶ける反射。追加の render pass は使わない。採用値ではない。 */
+export const FLOOR_MELT = {
+  highSoft: 0.0016,
+  mirrorSoft: 0.0022,
+  fadeStart: 0.02,
+  fadeEnd: 0.40,
+  keepNear: 0.22,
+  mirrorKeepFar: 0.08,
+} as const;
+
+/** 遠景だけを残す控えめ案。完全なしとの比較用。 */
+export const DUST_MODEST = {
+  size: 0.022,
+  opacity: 0.1,
+} as const;
+
+export function parseWaterLook(debug: boolean, value: string | null): WaterLook {
+  if (!debug) return 'ghost';
+  if (value === 'melt' || value === 'soft') return value;
+  return 'ghost';
+}
+
+export function parseDustTrial(debug: boolean, value: string | null): DustTrial {
+  if (!debug) return 'current';
+  if (value === 'nearoff' || value === 'off' || value === 'modest') return value;
+  return 'current';
+}
+
+export function usesMeltLook(look: WaterLook): boolean {
+  return look === 'melt' || look === 'soft';
 }
 
 export function floorDriftPhase(timeSec: number): { x: number; z: number; d: number; breath: number } {
