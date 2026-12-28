@@ -57,6 +57,20 @@ function nearHero(hero: ScreenRect, other: ScreenRect): boolean {
   return gap < 0.16 || Math.abs(heroX - otherX) < 0.72;
 }
 
+/** 画面端で大きく切れる板。右端は特に霧へ溶かす。 */
+export function croppedEdgeFade(rect: ScreenRect): number | null {
+  const span = visibleSpan(rect);
+  if (span.width < 0.03) return null;
+  const full = Math.max(1e-4, rect.right - rect.left);
+  const cut = 1 - span.width / full;
+  const rightCut = rect.right > 0.94 && (span.cropped || cut > 0.08 || rect.left > 0.62);
+  const leftCut = rect.left < -0.94 && (span.cropped || cut > 0.08 || rect.right < -0.62);
+  if (!rightCut && !leftCut) return null;
+  if (rightCut && (cut >= 0.12 || rect.left > 0.70 || span.width < 0.22)) return 0.14;
+  if (leftCut && (cut >= 0.12 || rect.right < -0.70 || span.width < 0.22)) return 0.20;
+  return null;
+}
+
 /** 物理座標は動かさず、重なる板と大きな近接板だけ薄める目標不透明度を返す。 */
 export function focusNeighborOpacity(
   camera: THREE.PerspectiveCamera,
@@ -74,6 +88,8 @@ export function focusNeighborOpacity(
     const overlap = overlapArea(heroRect, rect);
     const span = visibleSpan(rect);
     if (overlap > 0.012 || (span.area > 0 && overlap / Math.max(span.area * 4, 1e-4) > 0.08)) return 0.22;
+    const edgeFade = croppedEdgeFade(rect);
+    if (edgeFade !== null) return edgeFade;
     if (neighborTooLarge(camera, board) && nearHero(heroRect, rect)) return 0.40;
     return 1;
   });

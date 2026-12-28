@@ -142,13 +142,13 @@ export function arcSlots(camera: THREE.Vector3, target: THREE.Vector3, aspect: n
   const phone = aspect < 0.8;
   const centers = phone ? (count >= 5 ? 1 : 0) : (count >= 8 ? 2 : 0);
   const visible = Math.max(0, count - centers);
-  const near = phone ? 8.8 : 9.6;
+  const near = phone ? 8.8 : 9.3;
   const slots: ArcSlot[] = [];
   for (let rank = 0; rank < visible; rank++) {
     const side: -1 | 1 = rank % 2 === 0 ? -1 : 1;
     const depth = Math.floor(rank / 2);
     const width = sizes[rank]?.width ?? 2.8;
-    let distance = near + depth * (phone ? 5.0 : 5.6) + (side > 0 ? (phone ? 2.0 : 1.5) : 0);
+    let distance = near + depth * (phone ? 5.0 : 4.2) + (side > 0 ? (phone ? 2.0 : 1.4) : 0);
     let slot = placeSlot(camera, forward, right, aspect, phone, side, depth, width, distance);
     for (let guard = 0; guard < 16; guard++) {
       const clear = slots.every((other, otherIndex) => {
@@ -164,7 +164,7 @@ export function arcSlots(camera: THREE.Vector3, target: THREE.Vector3, aspect: n
   for (let index = 0; index < centers; index++) {
     const rank = visible + index;
     const width = sizes[rank]?.width ?? 2.4;
-    let distance = (phone ? 22.5 : 24.0) + index * 3.4;
+    let distance = (phone ? 22.5 : 20.0) + index * (phone ? 3.4 : 2.8);
     const side: -1 | 1 = index === 0 ? -1 : 1;
     let slot = {
       x: 0, z: 0, distance, side, depth: 4,
@@ -201,10 +201,10 @@ function placeSlot(
   width: number,
   distance: number,
 ): ArcSlot {
-  const edge = phone ? 0.46 : 0.56;
-  const pull = Math.min(phone ? 0.10 : 0.16, depth * (phone ? 0.03 : 0.05));
+  const edge = phone ? 0.46 : 0.53;
+  const pull = Math.min(phone ? 0.10 : 0.18, depth * (phone ? 0.03 : 0.06));
   const room = Math.max(0.35, halfWidth(distance, aspect) - width / 2 - 0.28);
-  const lateral = side * Math.min(room, Math.max(phone ? 0.85 : width * 0.62 + 1.15, halfWidth(distance, aspect) * (edge - pull)));
+  const lateral = side * Math.min(room, Math.max(phone ? 0.85 : width * 0.60 + 1.05, halfWidth(distance, aspect) * (edge - pull)));
   return {
     x: camera.x + forward.x * distance + right.x * lateral,
     z: camera.z + forward.z * distance + right.z * lateral,

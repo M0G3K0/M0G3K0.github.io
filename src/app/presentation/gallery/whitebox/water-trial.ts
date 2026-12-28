@@ -64,24 +64,24 @@ export const DEPTH_WATER = {
  * 採用値ではない。
  */
 export const FLOOR_WATER = {
-  highFreqA: 540,
-  highFreqB: 930,
-  highFreqY: 610,
-  highAmpA: 0.00042,
-  highAmpB: 0.00016,
-  highAmpY: 0.0011,
-  highBlur: 0.0062,
-  highBlurV: 0.011,
-  highMixNear: 0.44,
-  highMixFar: 0.08,
+  highFreqA: 680,
+  highFreqB: 1040,
+  highFreqY: 760,
+  highAmpA: 0.00068,
+  highAmpB: 0.00022,
+  highAmpY: 0.00082,
+  highBlur: 0.0068,
+  highBlurV: 0.012,
+  highMixNear: 0.49,
+  highMixFar: 0.09,
   fadeDistance: 40,
   fadeStartHigh: 0.20,
   fadeStartMirror: 0.16,
   fadeStartFloor: 0.22,
-  floorNear: [0.78, 0.84, 0.88] as const,
-  floorFar: [0.98, 0.99, 1.0] as const,
-  mirrorOpacityNear: 0.30,
-  mirrorOpacityFar: 0.05,
+  floorNear: [0.74, 0.81, 0.86] as const,
+  floorFar: [0.97, 0.985, 0.995] as const,
+  mirrorOpacityNear: 0.36,
+  mirrorOpacityFar: 0.06,
   shadowOpacity: 0.34,
   shadowScaleY: 0.56,
   glintFreq: 1.35,
@@ -116,19 +116,24 @@ export const WALK_SPEED = 2.8;
  * 速度 2.8m/s では、拡大が遅いと先端がカメラに追い越され、視野の外に残る。
  */
 /** シェーダの有効帯の中心。名目半径 r=1 では alpha が 0 になる。 */
-export const FLOOR_RIPPLE_BAND = 0.68;
+export const FLOOR_RIPPLE_BAND = 0.69;
 
 export const FLOOR_WALK_RIPPLE = {
   spawnDistance: 0.9,
   ahead: 2.8,
-  life: 2.1,
-  startScale: 2.5,
-  expand: 4.8,
-  alpha: 0.50,
-  fadeIn: 0.18,
+  life: 1.7,
+  startScale: 2.2,
+  expand: 4.6,
+  alpha: 0.26,
+  fadeIn: 0.16,
   rings: 4,
-  color: [0.46, 0.56, 0.62] as const,
+  color: [0.50, 0.58, 0.64] as const,
 } as const;
+
+/** 詳細・次へ・床クリックなどの自動移動では歩行波紋を出さない。ツアーは従来どおり移動量で出す。 */
+export function shouldSpawnFloorRipple(touring: boolean, transitioning: boolean): boolean {
+  return touring || !transitioning;
+}
 
 export function parseWaterTrial(debug: boolean, value: string | null): WaterTrial {
   if (!debug) return 'current';
