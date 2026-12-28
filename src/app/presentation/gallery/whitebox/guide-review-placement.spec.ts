@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest';
+import { guideReviewDelay, guideSlot } from './guide-review-placement';
+
+describe('red panda review', () => {
+  it('requires both explicit debug and one of the three review values', () => {
+    for (const [query, expected] of [
+      ['guideReview=4', null], ['debug=1', null], ['debug=1&guideReview=0', null],
+      ['debug=1&guideReview=off', 0], ['debug=1&guideReview=4', 4], ['debug=1&guideReview=10', 10],
+    ] as const) expect(guideReviewDelay(new URLSearchParams(query))).toBe(expected);
+  });
+
+  it('prefers the right side and checks adjacent artwork as well as the focused picture', () => {
+    const view = { width: 1280, height: 720 };
+    const art = { left: 320, top: 160, width: 470, height: 420 };
+    const right = guideSlot('peek', view, [art], art)!;
+    expect(right.left).toBeGreaterThan(art.left + art.width);
+    const above = guideSlot('peek', view, [art, right], art)!;
+    expect(above.top + above.height).toBeLessThan(art.top);
+    expect(guideSlot('peek', view, [art, right, above], art)).toBeUndefined();
+  });
+
+  it('skips a peek when the side is too narrow and HUD covers the top candidate', () => {
+    const art = { left: 25, top: 240, width: 270, height: 200 };
+    const hud = { left: 205, top: 160, width: 103, height: 80 };
+    expect(guideSlot('peek', { width: 320, height: 693 }, [art, hud], art)).toBeUndefined();
+  });
+});

@@ -21,6 +21,9 @@ import { ArtworkTextureManager, type ArtworkLodSnapshot } from './artwork-textur
 import { PerfMeter, type PerfSnapshot } from './perf-meter';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
 
+import { guideReviewDelay } from './guide-review-placement';
+import type { GuideReview } from './guide-review';
+
 // 配置は画像の実寸比を使い、縦横を引き伸ばさない。
 let illustIndex = 0;
 const RATIOS = WORKS.map(work => work.type === 'movie' ? 16 / 9 : ILLUST_RATIOS[illustIndex++]);
@@ -65,6 +68,8 @@ export class WhiteboxEngine {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly artworkTextures: ArtworkTextureManager;
+  private guideReview?: GuideReview;
+  private disposed = false;
   private readonly perfMeter = new PerfMeter();
   private lastPerf: PerfSnapshot | null = null;
   private mapCanvas?: HTMLCanvasElement;
@@ -136,6 +141,14 @@ export class WhiteboxEngine {
     this.resetView();
     document.addEventListener('visibilitychange', this.onVisibility);
     this.renderer.setAnimationLoop((time) => this.render(time));
+    const guideDelay = guideReviewDelay(params);
+    if (guideDelay !== null) {
+      void import('./guide-review').then(({ GuideReview }) => {
+        if (this.disposed) return;
+        this.renderer.localClippingEnabled = true;
+        this.guideReview = new GuideReview(this.scene, this.camera, this.container, guideDelay);
+      }).catch(error => console.warn('Guide review could not start', error));
+    }
   }
 
   private makeScene(): void {
@@ -415,6 +428,7 @@ export class WhiteboxEngine {
 
   command(command: Command): void {
     if (this.paused) return;
+    if (command.type === 'walk') this.guideReview?.noteManualWalk();
     if (command.type !== 'move' || command.x || command.y || command.z) this.retreatContext = undefined;
     if (command.type === 'release' && this.uiState === 'clear' && this.backTrial === 'pull' && this.isFocusSettled()) {
       const board = this.activeBoards[this.selected];
@@ -503,6 +517,16 @@ export class WhiteboxEngine {
       pixelRatio: this.renderer.getPixelRatio(),
       now: time,
     });
+    if (this.guideReview) {
+      const artwork = this.isFocusSettled() ? this.activeBoards[this.arrived] : undefined;
+      const work = artwork?.userData['workIndex'];
+      this.guideReview.update(delta, {
+        blocked: this.paused || document.hidden || this.navigation.isTouring() || this.navigation.isTransitioning(),
+        artwork,
+        eligibleWork: work === 0 || work === 7 ? work : -1,
+        boards: this.activeBoards,
+      });
+    }
     this.renderer.render(this.scene, this.camera);
     this.drawMap();
     const measured = this.perfMeter.sample({
@@ -622,6 +646,8 @@ export class WhiteboxEngine {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.guideReview?.dispose();
     this.renderer.setAnimationLoop(null);
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.cancelPerfMeasure('disposed');

@@ -1,0 +1,227 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { boardDimensions } from './board-dimensions';
+import { guideSlot, type GuidePhase, type PeekDelay } from './guide-review-placement';
+import { rectFromNdcCorners, type ScreenRect } from './video-projection';
+
+interface GuideFrame {
+  blocked: boolean;
+  artwork: THREE.Mesh | undefined;
+  eligibleWork: number;
+  boards: THREE.Mesh[];
+}
+
+const HUD_OBSTACLES = '.hud-header, .map-wrap, .controls, .index, .work-info, .profile, .debug, .stats, .video-play';
+
+export class GuideReview {
+  private readonly root = new THREE.Group();
+  private readonly clip = new THREE.Plane();
+  private readonly previousPosition = new THREE.Vector3();
+  private readonly previousRotation = new THREE.Quaternion();
+  private readonly abort = new AbortController();
+  private readonly greeted = new Set<number>();
+  private model?: THREE.Group;
+  private mixer?: THREE.AnimationMixer;
+  private wave?: THREE.AnimationAction;
+  private disposed = false;
+  private initialized = false;
+  private explored = false;
+  private turned = false;
+  private quiet = 0;
+  private elapsed = 0;
+  private focusedWork = -1;
+  private peekUntil = 0;
+  private phase?: GuidePhase;
+  private phaseTime = 0;
+  private readonly label: HTMLDivElement;
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly camera: THREE.PerspectiveCamera,
+    private readonly container: HTMLElement,
+    private readonly delay: PeekDelay,
+  ) {
+    this.label = document.createElement('div');
+    this.label.className = 'guide-review-note';
+    this.label.textContent = 'ドラッグで見回す · 作品を押して鑑賞';
+    Object.assign(this.label.style, {
+      position: 'absolute', zIndex: '1', pointerEvents: 'none', color: '#1d3039',
+      font: '11px sans-serif', textAlign: 'right', lineHeight: '1.4', maxWidth: '132px',
+      background: 'rgba(245,249,250,.88)', padding: '4px 6px', borderRadius: '4px',
+    });
+    this.label.hidden = true;
+    container.append(this.label);
+    this.root.visible = false;
+    scene.add(this.root);
+    for (const event of ['pointerdown', 'keydown', 'wheel']) {
+      container.addEventListener(event, () => { this.quiet = 0; this.peekUntil = 0; }, { signal: this.abort.signal });
+    }
+    void new GLTFLoader().loadAsync('img/guide-review-red-panda.glb').then(gltf => {
+      if (this.disposed) { disposeModel(gltf.scene); return; }
+      this.model = gltf.scene;
+      const bounds = new THREE.Box3().setFromObject(this.model);
+      const center = bounds.getCenter(new THREE.Vector3());
+      const scale = 1 / Math.max(...bounds.getSize(new THREE.Vector3()).toArray());
+      this.model.position.sub(center).multiplyScalar(scale);
+      this.model.scale.multiplyScalar(scale);
+      this.root.add(this.model);
+      this.mixer = new THREE.AnimationMixer(this.model);
+      const wave = THREE.AnimationClip.findByName(gltf.animations, 'wave');
+      if (wave) this.wave = this.mixer.clipAction(wave).setLoop(THREE.LoopOnce, 1);
+    }).catch(error => {
+      if (!this.disposed) console.warn('Guide review model could not be loaded', error);
+    });
+  }
+
+  noteManualWalk(): void {
+    this.explored = true;
+    this.quiet = 0;
+  }
+
+  update(delta: number, frame: GuideFrame): void {
+    const dt = Math.min(delta, 0.1);
+    this.elapsed += dt;
+    const moved = this.initialized && this.camera.position.distanceTo(this.previousPosition) > 0.10 * dt;
+    const turned = this.initialized && this.camera.quaternion.angleTo(this.previousRotation) > 0.10 * dt;
+    this.previousPosition.copy(this.camera.position);
+    this.previousRotation.copy(this.camera.quaternion);
+    this.initialized = true;
+    if (!frame.blocked && !frame.artwork && moved) this.explored = true;
+    if (turned) this.turned = true;
+    if (frame.blocked || moved || turned || frame.eligibleWork !== this.focusedWork) {
+      this.quiet = 0;
+      this.peekUntil = 0;
+    } else {
+      this.quiet += dt;
+    }
+    this.focusedWork = frame.eligibleWork;
+    if (!this.model || frame.blocked || moved || turned) { this.hide(); return; }
+
+    const phase = this.desiredPhase(frame);
+    if (!phase) { this.hide(); return; }
+    const { clientWidth: width, clientHeight: height } = this.container;
+    this.camera.updateMatrixWorld();
+    const artwork = frame.artwork ? this.boardRect(frame.artwork, width, height) : undefined;
+    const obstacles = frame.boards.flatMap(board => {
+      const rect = this.boardRect(board, width, height);
+      return rect ? [rect] : [];
+    });
+    const origin = this.container.getBoundingClientRect();
+    for (const el of this.container.querySelectorAll<HTMLElement>(HUD_OBSTACLES)) {
+      if (el.hidden || el.getClientRects().length === 0) continue;
+      const rect = el.getBoundingClientRect();
+      obstacles.push({ left: rect.left - origin.left, top: rect.top - origin.top, width: rect.width, height: rect.height });
+    }
+    const slot = guideSlot(phase, { width, height }, obstacles, artwork);
+    if (!slot) { this.hide(); return; }
+
+    if (phase !== this.phase) {
+      this.phase = phase;
+      this.phaseTime = 0;
+      if (phase === 'entrance') this.wave?.reset().play();
+      if (phase === 'peek' && !this.greeted.has(frame.eligibleWork)) {
+        this.greeted.add(frame.eligibleWork);
+        this.peekUntil = this.elapsed + 2.5;
+      }
+    }
+    this.phaseTime += dt;
+    const depth = phase === 'peek' && frame.artwork
+      ? -frame.artwork.position.clone().applyMatrix4(this.camera.matrixWorldInverse).z + 0.25
+      : 4;
+    const worldPerPixel = 2 * depth * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) / height;
+    const rise = 8 * Math.exp(-this.phaseTime * 6);
+    const x = slot.left + slot.width * 0.5 + (phase === 'follow' ? rise : 0);
+    const y = slot.top + slot.height * 0.5 + rise + Math.sin(this.phaseTime * 2.3) * 3;
+    const position = new THREE.Vector3(
+      (x - width / 2) * worldPerPixel,
+      (height / 2 - y) * worldPerPixel,
+      -depth,
+    ).applyMatrix4(this.camera.matrixWorld);
+    this.root.position.copy(position);
+    this.root.quaternion.copy(this.camera.quaternion);
+    this.root.rotateY(phase === 'peek' ? -0.27 : -0.14);
+    const scale = slot.width * worldPerPixel * 0.72;
+    this.root.scale.setScalar(scale);
+    this.clip.setFromNormalAndCoplanarPoint(
+      new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion),
+      position.clone().addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion), -scale * 0.26),
+    );
+    this.model.traverse(node => {
+      if (!(node instanceof THREE.Mesh)) return;
+      for (const material of [node.material].flat() as THREE.Material[]) {
+        material.clippingPlanes = phase === 'peek' ? [this.clip] : null;
+      }
+    });
+    this.mixer?.update(dt);
+    this.root.visible = true;
+    this.container.dataset['guideReviewState'] = phase;
+    this.label.hidden = true;
+    if (phase === 'entrance') {
+      this.label.style.right = `${width - slot.left - slot.width}px`;
+      this.label.style.top = `${slot.top + slot.height}px`;
+      this.label.hidden = false;
+      const rect = this.label.getBoundingClientRect();
+      if (obstacles.some(b => rect.left - origin.left < b.left + b.width
+        && rect.right - origin.left > b.left && rect.top - origin.top < b.top + b.height
+        && rect.bottom - origin.top > b.top)) this.label.hidden = true;
+    }
+  }
+
+  private desiredPhase(frame: GuideFrame): GuidePhase | undefined {
+    if (frame.artwork) {
+      if (!this.delay || frame.eligibleWork < 0) return;
+      if (this.peekUntil > this.elapsed
+        || (this.quiet >= this.delay && !this.greeted.has(frame.eligibleWork))) return 'peek';
+      return;
+    }
+    if (this.explored || this.turned) return this.quiet >= 0.85 ? 'follow' : undefined;
+    return 'entrance';
+  }
+
+  // Clip board edges in camera space before projection so near boards still reserve their visible area.
+  private boardRect(board: THREE.Mesh, width: number, height: number): ScreenRect | undefined {
+    const size = boardDimensions(board);
+    const transform = new THREE.Matrix4().multiplyMatrices(this.camera.matrixWorldInverse, board.matrixWorld);
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) =>
+      new THREE.Vector3(x * size.width / 2, y * size.height / 2, 0).applyMatrix4(transform));
+    const near = -this.camera.near;
+    const front = corners.flatMap((a, i) => {
+      const b = corners[(i + 1) % corners.length];
+      const points = a.z <= near ? [a] : [];
+      if ((a.z <= near) !== (b.z <= near)) points.push(a.clone().lerp(b, (near - a.z) / (b.z - a.z)));
+      return points;
+    });
+    if (!front.length) return;
+    return rectFromNdcCorners(front.map(p => p.applyMatrix4(this.camera.projectionMatrix)), width, height);
+  }
+
+  private hide(): void {
+    this.root.visible = false;
+    this.label.hidden = true;
+    this.phase = undefined;
+    this.container.dataset['guideReviewState'] = 'hidden';
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.abort.abort();
+    this.mixer?.stopAllAction();
+    this.root.removeFromParent();
+    if (this.model) disposeModel(this.model);
+    this.label.remove();
+  }
+}
+
+function disposeModel(model: THREE.Object3D): void {
+  const textures = new Set<THREE.Texture>();
+  model.traverse(node => {
+    if (!(node instanceof THREE.Mesh)) return;
+    node.geometry.dispose();
+    if (node instanceof THREE.SkinnedMesh) node.skeleton.dispose();
+    for (const material of [node.material].flat() as THREE.MeshStandardMaterial[]) {
+      if (material.map) textures.add(material.map);
+      material.dispose();
+    }
+  });
+  textures.forEach(texture => texture.dispose());
+}
