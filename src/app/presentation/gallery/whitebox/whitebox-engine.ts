@@ -383,7 +383,10 @@ export class WhiteboxEngine {
     wrapBoards(this.activeBoards, this.camera.position);
     this.scene.updateMatrixWorld(true);
     this.updateBoardVisibility();
-    this.environment.update(this.boards, this.camera, this.paused ? 0 : delta);
+    this.environment.update(this.boards, this.camera, this.paused ? 0 : delta, {
+      touring: this.navigation.isTouring(),
+      transitioning: this.navigation.isTransitioning(),
+    });
     this.artworkTextures.update({
       camera: this.camera,
       boards: this.activeBoards,

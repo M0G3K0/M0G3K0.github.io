@@ -8,6 +8,7 @@ import {
   FLOOR_WALK_RIPPLE,
   FLOOR_WATER,
   RIPPLE_WATER,
+  shouldSpawnFloorRipple,
   usesFineWaves,
   usesFloorDepth,
   type WaterTrial,
@@ -37,7 +38,7 @@ function floorReflectorSample(): string {
     const offset = (FLOOR_WATER.highBlurV * scale).toFixed(4);
     return `texture2DProj(tDiffuse, waveUv + vec4(0.0, ${offset} * vUv.w, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(0.0, ${offset} * vUv.w, 0.0, 0.0))`;
   }).join(' + ');
-  return `vec4 waveUv = vUv; float wave = sin(waterWorld.x * ${(FLOOR_WATER.highFreqA / 180).toFixed(3)} + waterWorld.z * ${(FLOOR_WATER.highFreqY / 220).toFixed(3)}); waveUv.y += wave * ${FLOOR_WATER.highAmpY} * vUv.w; waveUv.x += sin(waterWorld.z * ${(FLOOR_WATER.highFreqB / 260).toFixed(3)}) * ${FLOOR_WATER.highAmpA} * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${FLOOR_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${FLOOR_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + ${vertical}) / 10.0;`;
+  return `vec4 waveUv = vUv; float wave = sin(waterWorld.x * ${(FLOOR_WATER.highFreqA / 180).toFixed(3)} + waterWorld.z * ${(FLOOR_WATER.highFreqY / 220).toFixed(3)}); float sway = sin(waterWorld.z * ${(FLOOR_WATER.highFreqB / 240).toFixed(3)}) + 0.45 * sin(waterWorld.x * ${(FLOOR_WATER.highFreqY / 200).toFixed(3)} + waterWorld.z * ${(FLOOR_WATER.highFreqA / 260).toFixed(3)}); waveUv.y += wave * ${FLOOR_WATER.highAmpY} * vUv.w; waveUv.x += sway * ${FLOOR_WATER.highAmpA} * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${FLOOR_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${FLOOR_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + ${vertical}) / 10.0;`;
 }
 
 function linearFog(color: THREE.Color): string {
@@ -163,7 +164,7 @@ export class Environment {
         fragmentShader: `varying vec2 p; uniform float strength; void main(){
           float r = length(p);
           if (r > 1.0) discard;
-          float ring = smoothstep(0.56, 0.62, r) * (1.0 - smoothstep(0.74, 0.80, r));
+          float ring = smoothstep(0.655, 0.675, r) * (1.0 - smoothstep(0.705, 0.725, r));
           gl_FragColor = vec4(vec3(${FLOOR_WALK_RIPPLE.color.join(', ')}), ring * strength);
         }`,
       });
@@ -388,13 +389,14 @@ export class Environment {
     this.particles.geometry.setDrawRange(0, COUNTS[quality]);
     this.nearParticles.geometry.setDrawRange(0, quality === 'high' ? 150 : quality === 'standard' ? 80 : 25);
   }
-  update(boards: THREE.Mesh[], camera: THREE.Camera, delta: number): void {
+  update(boards: THREE.Mesh[], camera: THREE.Camera, delta: number, motion: { touring?: boolean; transitioning?: boolean } = {}): void {
     this.sky.position.copy(camera.position);
     const reflectorMaterial = this.reflector.material as THREE.ShaderMaterial;
     if (!this.rippleInitialized) { this.lastRipplePosition.copy(camera.position); this.rippleInitialized = true; }
     const moved = Math.hypot(camera.position.x - this.lastRipplePosition.x, camera.position.z - this.lastRipplePosition.z);
-    if (this.waterTrial === 'floor') this.updateFloorRipples(camera, delta, moved);
-    else this.updateCurrentRipple(camera, delta, moved);
+    const spawn = shouldSpawnFloorRipple(!!motion.touring, !!motion.transitioning);
+    if (this.waterTrial === 'floor') this.updateFloorRipples(camera, delta, moved, spawn);
+    else this.updateCurrentRipple(camera, delta, moved, spawn);
     const mirrorBase = this.waterTrial === 'floor' ? FLOOR_WATER.mirrorOpacityNear : CURRENT_WATER.mirrorOpacity;
     boards.forEach((board, i) => {
       const fade = typeof board.userData['fadeOpacity'] === 'number' ? board.userData['fadeOpacity'] as number : 1;
@@ -413,8 +415,9 @@ export class Environment {
     });
   }
 
-  private updateCurrentRipple(camera: THREE.Camera, delta: number, moved: number): void {
-    if (moved > CURRENT_WALK_RIPPLE.spawnDistance) {
+  private updateCurrentRipple(camera: THREE.Camera, delta: number, moved: number, spawn: boolean): void {
+    if (!spawn) this.lastRipplePosition.copy(camera.position);
+    else if (moved > CURRENT_WALK_RIPPLE.spawnDistance) {
       this.lastRipplePosition.copy(camera.position);
       const ahead = camera.getWorldDirection(new THREE.Vector3());
       ahead.y = 0;
@@ -427,8 +430,10 @@ export class Environment {
     this.rippleMaterial.uniforms['strength'].value = CURRENT_WALK_RIPPLE.alpha * (1 - this.rippleAge / CURRENT_WALK_RIPPLE.life);
   }
 
-  private updateFloorRipples(camera: THREE.Camera, delta: number, moved: number): void {
-    if (moved > 8) {
+  private updateFloorRipples(camera: THREE.Camera, delta: number, moved: number, spawn: boolean): void {
+    if (!spawn) {
+      this.lastRipplePosition.copy(camera.position);
+    } else if (moved > 8) {
       this.lastRipplePosition.copy(camera.position);
     } else if (moved > FLOOR_WALK_RIPPLE.spawnDistance) {
       this.lastRipplePosition.copy(camera.position);
