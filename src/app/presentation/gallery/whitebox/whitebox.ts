@@ -8,6 +8,7 @@ import { selectedIndexLabel } from './hud-index';
 import { isUsableMoviePoster, LOD_TRIALS, nextMoviePosterFallback, type LodTrial } from './artwork-lod';
 import type { PerfSnapshot } from './perf-meter';
 import { hudTrialClass, parseHudTrial, type HudTrial } from './hud-trial';
+import { parseBackTrial, parseTourEndTrial, parseUiStateTrial, parseZoomHint, type BackTrial, type TourEndTrial, type UiStateTrial } from './ui-state-trial';
 import { canShowPlayAffordance, initialVideoUiState, isVideoViewing, parseVideoTrial, reduceVideoUi, VIDEO_MOCK_NOTE, videoFocusSelector, type VideoTrial, type VideoUiState } from './video-ui';
 import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from './video-projection';
 
@@ -95,6 +96,9 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
             <label>画像 <select [value]="lodTrial()" (change)="setLodTrial($any($event.target).value)">@for (option of lodTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <button type="button" (click)="startMeasure()" [disabled]="measuring()">{{ measuring() ? '計測中…' : '30秒計測' }}</button>
             <label>HUD <select [value]="hudTrial()" (change)="setHudTrial($any($event.target).value)">@for (option of hudTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+            <label>UI <select [value]="uiState()" (change)="setUiState($any($event.target).value)"><option value="current">現行</option><option value="clear">試作: clear</option></select></label>
+            <label>BACK <select [value]="backTrial()" (change)="setBackTrial($any($event.target).value)"><option value="pull">引き</option><option value="tone">周辺トーン</option></select></label>
+            <label>ツアー終端 <select [value]="tourEnd()" (change)="setTourEnd($any($event.target).value)"><option value="last">最後まで</option><option value="loop">1周</option></select></label>
             <label>動画 <select [value]="videoTrial()" (change)="setVideoTrial($any($event.target).value)">@for (option of videoTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <button type="button" (click)="touring() ? stopTour() : startTour()">ツアー開始・停止</button><button type="button" (click)="command('previous')">前の作品</button><button type="button" (click)="command('next')">次の作品</button><button type="button" (click)="command('release')">フォーカス解除</button><span>WASD / Q・E / ドラッグ</span>
             @if (perfResult(); as perf) {
@@ -198,6 +202,10 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly spaceTrial = signal('current');
   readonly debugCount = signal('13');
   readonly waterTrial = signal('current');
+  readonly uiState = signal<UiStateTrial>(parseUiStateTrial(this.debug, new URLSearchParams(window.location.search).get('uiState')));
+  readonly backTrial = signal<BackTrial>(parseBackTrial(this.debug, this.uiState(), new URLSearchParams(window.location.search).get('back')));
+  readonly tourEnd = signal<TourEndTrial>(parseTourEndTrial(this.debug, this.uiState(), new URLSearchParams(window.location.search).get('tourEnd')));
+  readonly zoomHint = parseZoomHint(this.debug, this.uiState(), new URLSearchParams(window.location.search).get('hint'));
   readonly lodTrial = signal<LodTrial>('baseline');
   readonly lodTrials = LOD_TRIALS;
   readonly measuring = signal(false);
@@ -245,7 +253,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); if (position) this.profileOpen.set(false); });
     this.engine.setZoomListener(() => this.openZoom());
     this.startVideoUiLoop();
-    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); this.lodTrial.set(this.engine!.getLodTrial()); this.debugCount.set(String(this.engine!.getDebugCount())); });
+    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); this.lodTrial.set(this.engine!.getLodTrial()); this.uiState.set(this.engine!.getUiState()); this.backTrial.set(this.engine!.getBackTrial()); this.tourEnd.set(this.engine!.getTourEnd()); this.debugCount.set(String(this.engine!.getDebugCount())); });
     window.addEventListener('keydown', event => {
       this.engage();
       if (event.key === 'Escape' && this.videoViewing()) { this.closeVideoMock(); return; }
@@ -312,6 +320,23 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   }
   setHudTrial(value: string): void {
     this.hudTrial.set(parseHudTrial(this.debug, value));
+  }
+  setUiState(value: string): void {
+    const trial = parseUiStateTrial(this.debug, value);
+    this.uiState.set(trial);
+    this.backTrial.set(parseBackTrial(this.debug, trial, this.backTrial()));
+    this.tourEnd.set(parseTourEndTrial(this.debug, trial, this.tourEnd()));
+    this.engine?.setUiState(trial);
+  }
+  setBackTrial(value: string): void {
+    const trial = parseBackTrial(this.debug, this.uiState(), value);
+    this.backTrial.set(trial);
+    this.engine?.setBackTrial(trial);
+  }
+  setTourEnd(value: string): void {
+    const trial = parseTourEndTrial(this.debug, this.uiState(), value);
+    this.tourEnd.set(trial);
+    this.engine?.setTourEnd(trial);
   }
   setVideoTrial(value: string): void {
     this.dismissVideoMock();

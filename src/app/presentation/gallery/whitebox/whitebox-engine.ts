@@ -13,6 +13,7 @@ import { approachOpacity, focusNeighborOpacity } from './focus-trial';
 import { parseWaterTrial, type WaterTrial } from './water-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 import { parseLodTrial, posterUrl, type LodTrial } from './artwork-lod';
+import { parseBackTrial, parseTourEndTrial, parseUiStateTrial, type BackTrial, type TourEndTrial, type UiStateTrial } from './ui-state-trial';
 import { ArtworkTextureManager, type ArtworkLodSnapshot } from './artwork-textures';
 import { PerfMeter, type PerfSnapshot } from './perf-meter';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
@@ -38,6 +39,9 @@ export class WhiteboxEngine {
   private spaceTrial: SpaceTrial = 'current';
   private waterTrial: WaterTrial = 'current';
   private lodTrial: LodTrial = 'adaptive';
+  private uiState: UiStateTrial = 'current';
+  private backTrial: BackTrial = 'pull';
+  private tourEnd: TourEndTrial = 'last';
   private debugCount = 13;
   private orderSeed: number | null = null;
   private focusFade: number[] = [];
@@ -78,6 +82,9 @@ export class WhiteboxEngine {
     this.spaceTrial = parseSpaceTrial(params.get('debug') === '1', params.get('space'));
     this.waterTrial = parseWaterTrial(params.get('debug') === '1', params.get('water'));
     this.lodTrial = parseLodTrial(params.get('debug') === '1', params.get('lod'));
+    this.uiState = parseUiStateTrial(params.get('debug') === '1', params.get('uiState'));
+    this.backTrial = parseBackTrial(params.get('debug') === '1', this.uiState, params.get('back'));
+    this.tourEnd = parseTourEndTrial(params.get('debug') === '1', this.uiState, params.get('tourEnd'));
     this.debugCount = parseDebugCount(params.get('debug') === '1', params.get('count'));
     this.artworkTextures = new ArtworkTextureManager(WORKS, this.lodTrial, document.baseURI);
     const seed = params.get('debug') === '1' ? params.get('order') : null;
@@ -254,6 +261,16 @@ export class WhiteboxEngine {
   getRippleSnapshot(): ReturnType<Environment['getRippleSnapshot']> { return this.environment.getRippleSnapshot(); }
   setLodTrial(trial: LodTrial): void { this.lodTrial = trial; this.artworkTextures.setTrial(trial); }
   getLodTrial(): LodTrial { return this.lodTrial; }
+  getUiState(): UiStateTrial { return this.uiState; }
+  getBackTrial(): BackTrial { return this.backTrial; }
+  getTourEnd(): TourEndTrial { return this.tourEnd; }
+  setUiState(trial: UiStateTrial): void {
+    this.uiState = trial;
+    this.backTrial = parseBackTrial(true, trial, new URLSearchParams(window.location.search).get('back'));
+    this.tourEnd = parseTourEndTrial(true, trial, new URLSearchParams(window.location.search).get('tourEnd'));
+  }
+  setBackTrial(trial: BackTrial): void { this.backTrial = this.uiState === 'clear' ? trial : 'pull'; }
+  setTourEnd(trial: TourEndTrial): void { this.tourEnd = this.uiState === 'clear' ? trial : 'last'; }
   getLodSnapshot(): ArtworkLodSnapshot { return this.artworkTextures.snapshot(this.activeBoards, this.selected); }
   startPerfMeasure(durationMs = 30000): Promise<PerfSnapshot> {
     return this.perfMeter.start(durationMs).then(result => { this.lastPerf = result; return result; });
