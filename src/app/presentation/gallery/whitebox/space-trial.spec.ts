@@ -50,6 +50,8 @@ describe('space trials', () => {
     expect(parseSpaceTrial(false, 'field')).toBe('current');
     expect(parseSpaceTrial(true, 'field')).toBe('field');
     expect(parseSpaceTrial(true, 'nope')).toBe('current');
+    expect(parseSpaceTrial(false, 'arc')).toBe('current');
+    expect(parseSpaceTrial(true, 'arcfocus')).toBe('arcfocus');
   });
 
   it('changes only the entrance aim in the camera trial', () => {

@@ -8,6 +8,8 @@ import { boardDimensions } from './board-dimensions';
 import { BOARD_THICKNESS, EdgeFinish, backingMaterials, createGlassEdgeMaterial, createMatteBoardMaterial, createMistEnvironmentMap } from './board-finish';
 import { wrapBoards } from './loop-space';
 import { applyEntranceField, cameraTrialPose, defaultEntrancePose, parseSpaceTrial, type SpaceTrial } from './space-trial';
+import { applyArcLayout, arcEntrancePose, debugOrder, parseDebugCount, usesArcLayout, usesFocusTrial } from './arc-layout';
+import { retreatFocusNeighbors } from './focus-trial';
 import { parseWaterTrial, type WaterTrial } from './water-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 
@@ -31,6 +33,9 @@ export class WhiteboxEngine {
   private layout: LayoutName | 'winding' = 'winding';
   private spaceTrial: SpaceTrial = 'current';
   private waterTrial: WaterTrial = 'current';
+  private debugCount = 13;
+  private orderSeed: number | null = null;
+  private focusHome: { x: number; y: number; z: number }[] | null = null;
   private variation = 1;
   private edgeFinish: EdgeFinish = 'glass';
   private readonly matteBoardMaterial = createMatteBoardMaterial();
@@ -62,6 +67,9 @@ export class WhiteboxEngine {
     if (requested === 'matte' || requested === 'glass') this.edgeFinish = requested;
     this.spaceTrial = parseSpaceTrial(params.get('debug') === '1', params.get('space'));
     this.waterTrial = parseWaterTrial(params.get('debug') === '1', params.get('water'));
+    this.debugCount = parseDebugCount(params.get('debug') === '1', params.get('count'));
+    const seed = params.get('debug') === '1' ? params.get('order') : null;
+    this.orderSeed = seed !== null && seed !== '' && Number.isFinite(Number(seed)) ? Number(seed) : null;
     this.camera.position.set(0, 1.65, 5);
     this.camera.lookAt(0, 1, -5);
     this.makeScene();
@@ -85,56 +93,68 @@ export class WhiteboxEngine {
   }
 
   private makeScene(): void {
+    RATIOS.forEach((ratio, index) => this.addBoard(index, ratio));
+    this.ensureDebugBoards();
+  }
+
+  private ensureDebugBoards(): void {
+    while (this.boards.length < this.debugCount) {
+      const workIndex = this.boards.length % WORKS.length;
+      this.addBoard(workIndex, RATIOS[workIndex], this.boards.length);
+    }
+  }
+
+  private addBoard(workIndex: number, ratio: number, serial = workIndex): void {
     const loader = new THREE.TextureLoader();
-    RATIOS.forEach((ratio, index) => {
-      const height = 2;
-      const geometry = new THREE.PlaneGeometry(height * ratio, height);
-      const texture: THREE.Texture = loader.load(imageUrl(index), undefined, undefined, () => {
-        // ネットワークや画像の読み込みに失敗した場合も選択・移動できる。
-        const fallback = document.createElement('canvas');
-        fallback.width = 512; fallback.height = Math.round(512 / ratio);
-        const ctx = fallback.getContext('2d');
-        if (!ctx) return;
-        ctx.fillStyle = '#d5e0e4'; ctx.fillRect(0, 0, fallback.width, fallback.height);
-        ctx.fillStyle = '#29383e'; ctx.font = '24px sans-serif'; ctx.textAlign = 'center';
-        ctx.fillText(WORKS[index].type === 'movie' ? 'VIDEO' : 'IMAGE', fallback.width / 2, fallback.height / 2);
-        texture.image = fallback;
-        texture.needsUpdate = true;
-      });
-      texture.colorSpace = THREE.SRGBColorSpace;
-      const shadeArtwork = (material: THREE.MeshBasicMaterial): void => {
-        // 作品の色を大きく変えず、上からの柔らかい光を薄く加える。
-        material.onBeforeCompile = shader => {
-          shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
-            .replace('#include <uv_vertex>', '#include <uv_vertex>\nartworkHeight = uv.y;');
-          shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
-            .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.92, 1.0, clamp(artworkHeight, 0.0, 1.0));');
-        };
-      };
-      const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, transparent: true, opacity: 1 });
-      shadeArtwork(material);
-      const board = new THREE.Mesh(geometry, material);
-      board.userData['artworkSize'] = { width: height * ratio, height };
-      board.userData['artworkFace'] = 'front';
-      const backingGeometry = new THREE.BoxGeometry(height * ratio, height, BOARD_THICKNESS);
-      const backing = new THREE.Mesh(backingGeometry, backingMaterials(this.edgeFinish, this.matteBoardMaterial, this.glassEdgeMaterial));
-      backing.position.z = -0.017;
-      board.add(backing);
-      const backGeometry = new THREE.PlaneGeometry(height * ratio, height);
-      const backMaterial = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, transparent: true, opacity: 1 });
-      shadeArtwork(backMaterial);
-      const back = new THREE.Mesh(backGeometry, backMaterial);
-      back.rotation.y = Math.PI;
-      back.position.z = -BOARD_THICKNESS - 0.004;
-      back.userData['artworkFace'] = 'back';
-      board.add(back);
-      this.geometries.push(backingGeometry, backGeometry);
-      this.scene.add(board);
-      this.boards.push(board);
-      this.geometries.push(geometry);
-      this.materials.push(material, backMaterial);
-      this.textures.push(texture);
+    const height = 2;
+    const geometry = new THREE.PlaneGeometry(height * ratio, height);
+    const texture: THREE.Texture = loader.load(imageUrl(workIndex), undefined, undefined, () => {
+      // ネットワークや画像の読み込みに失敗した場合も選択・移動できる。
+      const fallback = document.createElement('canvas');
+      fallback.width = 512; fallback.height = Math.round(512 / ratio);
+      const ctx = fallback.getContext('2d');
+      if (!ctx) return;
+      ctx.fillStyle = '#d5e0e4'; ctx.fillRect(0, 0, fallback.width, fallback.height);
+      ctx.fillStyle = '#29383e'; ctx.font = '24px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(WORKS[workIndex].type === 'movie' ? 'VIDEO' : 'IMAGE', fallback.width / 2, fallback.height / 2);
+      texture.image = fallback;
+      texture.needsUpdate = true;
     });
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const shadeArtwork = (material: THREE.MeshBasicMaterial): void => {
+      // 作品の色を大きく変えず、上からの柔らかい光を薄く加える。
+      material.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
+          .replace('#include <uv_vertex>', '#include <uv_vertex>\nartworkHeight = uv.y;');
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.92, 1.0, clamp(artworkHeight, 0.0, 1.0));');
+      };
+    };
+    const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, transparent: true, opacity: 1 });
+    shadeArtwork(material);
+    const board = new THREE.Mesh(geometry, material);
+    board.userData['artworkSize'] = { width: height * ratio, height };
+    board.userData['artworkFace'] = 'front';
+    board.userData['workIndex'] = workIndex;
+    board.userData['layoutId'] = `${WORKS[workIndex].image ?? WORKS[workIndex].youtubeId ?? String(workIndex)}#${serial}`;
+    const backingGeometry = new THREE.BoxGeometry(height * ratio, height, BOARD_THICKNESS);
+    const backing = new THREE.Mesh(backingGeometry, backingMaterials(this.edgeFinish, this.matteBoardMaterial, this.glassEdgeMaterial));
+    backing.position.z = -0.017;
+    board.add(backing);
+    const backGeometry = new THREE.PlaneGeometry(height * ratio, height);
+    const backMaterial = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, transparent: true, opacity: 1 });
+    shadeArtwork(backMaterial);
+    const back = new THREE.Mesh(backGeometry, backMaterial);
+    back.rotation.y = Math.PI;
+    back.position.z = -BOARD_THICKNESS - 0.004;
+    back.userData['artworkFace'] = 'back';
+    board.add(back);
+    this.geometries.push(backingGeometry, backGeometry);
+    this.scene.add(board);
+    this.boards.push(board);
+    this.geometries.push(geometry);
+    this.materials.push(material, backMaterial);
+    this.textures.push(texture);
   }
 
   setQuality(quality: Quality): void { this.environment.setQuality(quality); }
@@ -150,7 +170,7 @@ export class WhiteboxEngine {
 
   getFocusedImage(position: number): string | null {
     const board = this.activeBoards[position - 1];
-    const index = board ? this.boards.indexOf(board) : -1;
+    const index = typeof board?.userData['workIndex'] === 'number' ? board.userData['workIndex'] as number : -1;
     if (index < 0) return null;
     const image = (board?.material as THREE.MeshBasicMaterial).map?.image;
     return image instanceof HTMLCanvasElement ? image.toDataURL() : imageUrl(index);
@@ -174,7 +194,7 @@ export class WhiteboxEngine {
         });
       });
       const board = this.activeBoards[index];
-      const workIndex = board ? this.boards.indexOf(board) : -1;
+      const workIndex = typeof board?.userData['workIndex'] === 'number' ? board.userData['workIndex'] as number : -1;
       listener(index + 1, this.activeBoards.length, workIndex >= 0 ? WORKS[workIndex].caption : '', workIndex >= 0 ? WORKS[workIndex].type : '');
     });
     listener(0, this.activeBoards.length, '', '');
@@ -185,6 +205,25 @@ export class WhiteboxEngine {
   setLayout(name: LayoutName | 'winding'): void { this.layout = name; this.rebuildLayout(); }
   setSpaceTrial(trial: SpaceTrial): void { this.spaceTrial = trial; this.environment.setMistFog(trial === 'mist'); this.resetView(); }
   getSpaceTrial(): SpaceTrial { return this.spaceTrial; }
+  setDebugCount(count: number): void { this.debugCount = parseDebugCount(true, String(count)); this.resetView(); }
+  getDebugCount(): number { return this.debugCount; }
+  focusWork(index: number): void { this.command({ type: 'focus', index }); }
+  getLayoutSnapshot(): {
+    aspect: number;
+    fov: number;
+    camera: { x: number; y: number; z: number };
+    boards: { x: number; y: number; z: number; yaw: number; width: number; height: number }[];
+  } {
+    return {
+      aspect: this.camera.aspect,
+      fov: this.camera.fov,
+      camera: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+      boards: this.activeBoards.map(board => {
+        const size = boardDimensions(board);
+        return { x: board.position.x, y: board.position.y, z: board.position.z, yaw: board.rotation.y, width: size.width, height: size.height };
+      }),
+    };
+  }
   setWaterTrial(trial: WaterTrial): void { this.waterTrial = trial; this.environment.setWaterTrial(trial); }
   getWaterTrial(): WaterTrial { return this.waterTrial; }
 
@@ -193,20 +232,29 @@ export class WhiteboxEngine {
   private rebuildLayout(): void {
     const restartTour = this.navigation.isTouring();
     this.navigation.stopTour();
-    this.activeBoards = [...this.boards];
-    this.boards.forEach(board => { board.visible = true; });
+    this.restoreFocusHome();
+    this.ensureDebugBoards();
+    const pool = this.boards.slice(0, Math.min(this.debugCount, this.boards.length));
+    const order = debugOrder(pool.length, this.orderSeed);
+    this.activeBoards = order.map(index => pool[index]);
+    this.boards.forEach(board => { board.visible = this.activeBoards.includes(board); });
     const sizes = this.activeBoards.map(board => {
       const { width, height } = boardDimensions(board);
-      const index = this.boards.indexOf(board);
-      return { width, height, id: WORKS[index].image ?? WORKS[index].youtubeId ?? String(index) };
+      return { width, height, id: String(board.userData['layoutId'] ?? board.uuid) };
     });
-    const raw = this.layout === 'winding' ? winding(sizes, LAYOUT_SETTINGS.gap, this.variation) : LAYOUTS[this.layout].place(sizes, LAYOUT_SETTINGS.gap);
-    const fitCamera = this.spaceTrial === 'camera' || this.spaceTrial === 'field' ? this.layoutCamera() : this.camera.position;
-    let placements = fitLayoutToLoop(raw, sizes, fitCamera, LAYOUT_SETTINGS.gap);
-    if (this.spaceTrial === 'field' && this.activeBoards.length > 1) {
-      const first = placements[0], second = placements[1];
-      const pose = defaultEntrancePose(first, second, this.camera.aspect);
-      placements = applyEntranceField(placements, sizes, pose.position, pose.target, this.camera.aspect, LAYOUT_SETTINGS.gap);
+    let placements;
+    if (usesArcLayout(this.spaceTrial) && this.activeBoards.length > 1) {
+      const pose = arcEntrancePose(this.camera.aspect);
+      placements = applyArcLayout(sizes, pose.position, pose.target, this.camera.aspect, LAYOUT_SETTINGS.gap);
+    } else {
+      const raw = this.layout === 'winding' ? winding(sizes, LAYOUT_SETTINGS.gap, this.variation) : LAYOUTS[this.layout].place(sizes, LAYOUT_SETTINGS.gap);
+      const fitCamera = this.spaceTrial === 'camera' || this.spaceTrial === 'field' ? this.layoutCamera() : this.camera.position;
+      placements = fitLayoutToLoop(raw, sizes, fitCamera, LAYOUT_SETTINGS.gap);
+      if (this.spaceTrial === 'field' && this.activeBoards.length > 1) {
+        const first = placements[0], second = placements[1];
+        const pose = defaultEntrancePose(first, second, this.camera.aspect);
+        placements = applyEntranceField(placements, sizes, pose.position, pose.target, this.camera.aspect, LAYOUT_SETTINGS.gap);
+      }
     }
     placements.forEach((placement, i) => {
       this.activeBoards[i].position.set(placement.x, placement.y, placement.z);
@@ -235,9 +283,11 @@ export class WhiteboxEngine {
     const base = defaultEntrancePose(first.position, second.position, this.camera.aspect);
     this.navigation.reset(base.position, base.target);
     this.rebuildLayout();
-    const view = this.spaceTrial === 'camera'
-      ? cameraTrialPose(this.activeBoards[0].position, this.activeBoards[Math.min(1, this.activeBoards.length - 1)].position, this.camera.aspect)
-      : defaultEntrancePose(this.activeBoards[0].position, this.activeBoards[Math.min(1, this.activeBoards.length - 1)].position, this.camera.aspect);
+    const view = usesArcLayout(this.spaceTrial)
+      ? arcEntrancePose(this.camera.aspect)
+      : this.spaceTrial === 'camera'
+        ? cameraTrialPose(this.activeBoards[0].position, this.activeBoards[Math.min(1, this.activeBoards.length - 1)].position, this.camera.aspect)
+        : defaultEntrancePose(this.activeBoards[0].position, this.activeBoards[Math.min(1, this.activeBoards.length - 1)].position, this.camera.aspect);
     this.environment.setMistFog(this.spaceTrial === 'mist');
     this.navigation.reset(view.position, view.target);
   }
@@ -291,6 +341,7 @@ export class WhiteboxEngine {
       this.updateBoardVisibility();
       this.navigation.update(delta);
     }
+    this.syncFocusTrial();
     wrapBoards(this.activeBoards, this.camera.position);
     this.scene.updateMatrixWorld(true);
     this.updateBoardVisibility();
@@ -305,6 +356,26 @@ export class WhiteboxEngine {
       this.frames = 0;
       this.elapsed = 0;
     }
+  }
+
+  private restoreFocusHome(): void {
+    if (!this.focusHome) return;
+    this.activeBoards.forEach((board, index) => {
+      const home = this.focusHome?.[index];
+      if (!home) return;
+      board.position.set(home.x, home.y, home.z);
+    });
+    this.focusHome = null;
+  }
+
+  private syncFocusTrial(): void {
+    if (!usesFocusTrial(this.spaceTrial) || this.selected < 0 || !this.navigation.isFocusSettled()) {
+      this.restoreFocusHome();
+      return;
+    }
+    if (this.focusHome) return;
+    this.focusHome = this.activeBoards.map(board => ({ x: board.position.x, y: board.position.y, z: board.position.z }));
+    retreatFocusNeighbors(this.camera, this.activeBoards, this.selected);
   }
 
   private updateBoardVisibility(): void {
