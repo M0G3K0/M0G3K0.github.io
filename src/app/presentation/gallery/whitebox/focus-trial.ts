@@ -36,55 +36,50 @@ export function visibleSpan(rect: ScreenRect): { width: number; height: number; 
   return { width, height, area: width * height / 4, cropped };
 }
 
+function overlapArea(a: ScreenRect, b: ScreenRect): number {
+  if (!a.visible || !b.visible) return 0;
+  const left = Math.max(a.left, b.left);
+  const right = Math.min(a.right, b.right);
+  const bottom = Math.max(a.bottom, b.bottom);
+  const top = Math.min(a.top, b.top);
+  return Math.max(0, right - left) * Math.max(0, top - bottom);
+}
+
 function neighborTooLarge(camera: THREE.PerspectiveCamera, board: THREE.Mesh): boolean {
   const span = visibleSpan(projectBoardRect(camera, board));
   return span.width > FOCUS_TRIAL.maxNeighborWidth * 2 || span.area > FOCUS_TRIAL.maxNeighborArea || (span.cropped && span.width > 0.05);
 }
 
-/** 主役の大きさは変えず、画面端の大きな隣作品だけ奥へ下げる。 */
-export function retreatFocusNeighbors(
+function nearHero(hero: ScreenRect, other: ScreenRect): boolean {
+  const heroX = (hero.left + hero.right) / 2;
+  const otherX = (other.left + other.right) / 2;
+  const gap = Math.max(0, Math.max(hero.left, other.left) - Math.min(hero.right, other.right));
+  return gap < 0.16 || Math.abs(heroX - otherX) < 0.72;
+}
+
+/** 物理座標は動かさず、重なる板と大きな近接板だけ薄める目標不透明度を返す。 */
+export function focusNeighborOpacity(
   camera: THREE.PerspectiveCamera,
   boards: THREE.Mesh[],
   heroIndex: number,
-): boolean {
+): number[] {
   const hero = boards[heroIndex];
-  if (!hero) return false;
+  if (!hero) return boards.map(() => 1);
   camera.updateMatrixWorld();
-  let moved = false;
-  for (let pass = 0; pass < FOCUS_TRIAL.passes; pass++) {
-    let stepMoved = false;
-    boards.forEach((board, index) => {
-      if (index === heroIndex || !neighborTooLarge(camera, board)) return;
-      const away = board.position.clone().sub(camera.position);
-      away.y = 0;
-      if (away.lengthSq() < 1e-6) away.set(0, 0, -1);
-      away.normalize();
-      board.position.addScaledVector(away, FOCUS_TRIAL.step);
-      stepMoved = true;
-      moved = true;
-    });
-    if (!stepMoved) break;
-    boards.forEach(board => board.updateMatrixWorld(true));
-  }
-  for (let pass = 0; pass < 24; pass++) {
-    let separatedPass = false;
-    for (let i = 0; i < boards.length; i++) for (let j = i + 1; j < boards.length; j++) {
-      const widthI = boardDimensions(boards[i]).width;
-      const widthJ = boardDimensions(boards[j]).width;
-      const gap = Math.hypot(boards[i].position.x - boards[j].position.x, boards[i].position.z - boards[j].position.z);
-      if (gap >= (widthI + widthJ) / 2 + 0.9) continue;
-      const mover = i === heroIndex ? j : j === heroIndex ? i : j;
-      if (mover === heroIndex) continue;
-      const other = mover === i ? j : i;
-      const dx = boards[mover].position.x - boards[other].position.x || 1;
-      const dz = boards[mover].position.z - boards[other].position.z || -1;
-      const length = Math.hypot(dx, dz) || 1;
-      boards[mover].position.x += (dx / length) * 0.7;
-      boards[mover].position.z += (dz / length) * 0.7;
-      separatedPass = true;
-    }
-    if (!separatedPass) break;
-  }
-  boards.forEach(board => board.updateMatrixWorld(true));
-  return moved;
+  const heroRect = projectBoardRect(camera, hero);
+  return boards.map((board, index) => {
+    if (index === heroIndex) return 1;
+    const rect = projectBoardRect(camera, board);
+    if (!rect.visible) return 1;
+    const overlap = overlapArea(heroRect, rect);
+    const span = visibleSpan(rect);
+    if (overlap > 0.012 || (span.area > 0 && overlap / Math.max(span.area * 4, 1e-4) > 0.08)) return 0.22;
+    if (neighborTooLarge(camera, board) && nearHero(heroRect, rect)) return 0.40;
+    return 1;
+  });
+}
+
+export function approachOpacity(current: number, target: number, delta: number): number {
+  const step = 1 - Math.exp(-Math.max(0, delta) * 7);
+  return current + (target - current) * step;
 }

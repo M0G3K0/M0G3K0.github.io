@@ -67,33 +67,33 @@ export const FLOOR_WATER = {
   highFreqA: 540,
   highFreqB: 930,
   highFreqY: 610,
-  highAmpA: 0.00085,
-  highAmpB: 0.00032,
-  highAmpY: 0.0042,
-  highBlur: 0.0048,
-  highBlurV: 0.034,
-  highMixNear: 0.30,
-  highMixFar: 0.028,
-  fadeDistance: 26,
-  fadeStartHigh: 0.06,
-  fadeStartMirror: 0.05,
-  fadeStartFloor: 0.12,
-  floorNear: [0.66, 0.73, 0.78] as const,
-  floorFar: [0.93, 0.95, 0.96] as const,
-  mirrorOpacityNear: 0.16,
-  mirrorOpacityFar: 0.028,
-  shadowOpacity: 0.48,
-  shadowScaleY: 0.66,
-  glintFreq: 0.78,
-  glintStrength: 0.024,
+  highAmpA: 0.00042,
+  highAmpB: 0.00016,
+  highAmpY: 0.0011,
+  highBlur: 0.0062,
+  highBlurV: 0.011,
+  highMixNear: 0.44,
+  highMixFar: 0.08,
+  fadeDistance: 40,
+  fadeStartHigh: 0.20,
+  fadeStartMirror: 0.16,
+  fadeStartFloor: 0.22,
+  floorNear: [0.78, 0.84, 0.88] as const,
+  floorFar: [0.98, 0.99, 1.0] as const,
+  mirrorOpacityNear: 0.30,
+  mirrorOpacityFar: 0.05,
+  shadowOpacity: 0.34,
+  shadowScaleY: 0.56,
+  glintFreq: 1.35,
+  glintStrength: 0.009,
   mirrorFreqA: 430,
   mirrorFreqB: 790,
   mirrorFreqY: 520,
-  mirrorAmpA: 0.006,
-  mirrorAmpB: 0.0018,
-  mirrorAmpY: 0.0044,
-  mirrorBlur: 0.02,
-  reflectionChroma: 0.58,
+  mirrorAmpA: 0.0024,
+  mirrorAmpB: 0.0008,
+  mirrorAmpY: 0.0012,
+  mirrorBlur: 0.016,
+  reflectionChroma: 0.78,
 } as const;
 
 /** 製品既定の歩行波紋。通常視角ではほぼ見えない現行値。 */
@@ -115,16 +115,19 @@ export const WALK_SPEED = 2.8;
  * 入口高 1.65m、PC 垂直半画角 27°、既定俯角約 3.7° では、見える床はおよそ 2.8m 先から。
  * 速度 2.8m/s では、拡大が遅いと先端がカメラに追い越され、視野の外に残る。
  */
+/** シェーダの有効帯の中心。名目半径 r=1 では alpha が 0 になる。 */
+export const FLOOR_RIPPLE_BAND = 0.68;
+
 export const FLOOR_WALK_RIPPLE = {
-  spawnDistance: 0.55,
-  ahead: 0.55,
-  life: 1.7,
-  startScale: 0.32,
-  expand: 6.6,
-  alpha: 0.40,
-  fadeIn: 0.12,
+  spawnDistance: 0.9,
+  ahead: 2.8,
+  life: 2.1,
+  startScale: 2.5,
+  expand: 4.8,
+  alpha: 0.50,
+  fadeIn: 0.18,
   rings: 4,
-  color: [0.18, 0.28, 0.34] as const,
+  color: [0.46, 0.56, 0.62] as const,
 } as const;
 
 export function parseWaterTrial(debug: boolean, value: string | null): WaterTrial {
@@ -184,8 +187,14 @@ export function walkRippleRadius(trial: WaterTrial, age: number): number {
   return spec.startScale + clamped * spec.expand;
 }
 
+/** 目に見える帯の半径。床試作では名目半径ではなく有効帯を使う。 */
+export function walkRippleBandRadius(trial: WaterTrial, age: number): number {
+  const radius = walkRippleRadius(trial, age);
+  return trial === 'floor' ? radius * FLOOR_RIPPLE_BAND : radius;
+}
+
 /** 歩行中のカメラから見た、波紋の先端までの距離。停止中は speed に 0 を渡す。 */
 export function walkRippleLead(trial: WaterTrial, age: number, speed = WALK_SPEED): number {
   const spec = trial === 'floor' ? FLOOR_WALK_RIPPLE : CURRENT_WALK_RIPPLE;
-  return spec.ahead - speed * Math.max(0, age) + walkRippleRadius(trial, age);
+  return spec.ahead - speed * Math.max(0, age) + walkRippleBandRadius(trial, age);
 }

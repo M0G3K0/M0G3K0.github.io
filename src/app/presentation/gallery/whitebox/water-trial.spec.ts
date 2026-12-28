@@ -8,9 +8,11 @@ import {
   RIPPLE_WATER,
   fadeAmount,
   floorTint,
+  FLOOR_RIPPLE_BAND,
   mirrorOpacity,
   parseWaterTrial,
   reflectionMix,
+  walkRippleBandRadius,
   walkRippleLead,
   walkRippleRadius,
 } from './water-trial';
@@ -58,12 +60,14 @@ describe('water trial', () => {
     expect(FLOOR_WATER.highFreqA).toBeGreaterThan(CURRENT_WATER.highFreqA);
     expect(FLOOR_WATER.highAmpA).toBeLessThan(CURRENT_WATER.highAmpA);
     expect(FLOOR_WATER.highBlur).toBeGreaterThan(RIPPLE_WATER.highBlur);
-    expect(FLOOR_WATER.highBlurV).toBeGreaterThan(FLOOR_WATER.highBlur * 4);
-    expect(FLOOR_WATER.highMixNear).toBeLessThan(CURRENT_WATER.highMix);
-    expect(FLOOR_WATER.highMixNear).toBeGreaterThan(0.24);
+    expect(FLOOR_WATER.highBlurV).toBeGreaterThan(FLOOR_WATER.highBlur);
+    expect(FLOOR_WATER.highAmpY).toBeLessThan(0.002);
+    expect(FLOOR_WATER.highMixNear).toBeGreaterThan(0.36);
+    expect(FLOOR_WATER.highMixNear).toBeLessThan(0.5);
+    expect(FLOOR_WATER.fadeDistance).toBeGreaterThan(DEPTH_WATER.fadeDistance);
     expect(FLOOR_WATER.reflectionChroma).toBeLessThan(1);
     expect(FLOOR_WATER.floorNear[0]).toBeLessThan(DEPTH_WATER.floorNear[0]);
-    expect(FLOOR_WATER.mirrorOpacityNear).toBeLessThan(CURRENT_WATER.mirrorOpacity);
+    expect(FLOOR_WATER.mirrorOpacityNear).toBeGreaterThan(0.24);
     expect(reflectionMix('floor', 0)).toBe(FLOOR_WATER.highMixNear);
     expect(reflectionMix('floor', FLOOR_WATER.fadeDistance * FLOOR_WATER.fadeStartHigh)).toBe(FLOOR_WATER.highMixNear);
     expect(reflectionMix('floor', 10)).toBeLessThan(reflectionMix('floor', 2));
@@ -82,12 +86,16 @@ describe('water trial', () => {
     expect(CURRENT_WALK_RIPPLE.ahead).toBe(2);
     expect(walkRippleLead('current', CURRENT_WALK_RIPPLE.spawnDistance / 2.8)).toBeLessThan(2.8);
     expect(walkRippleLead('current', CURRENT_WALK_RIPPLE.life)).toBeLessThan(2.8);
-    expect(FLOOR_WALK_RIPPLE.ahead).toBeLessThan(1);
+    expect(FLOOR_WALK_RIPPLE.ahead).toBeGreaterThan(2);
     expect(FLOOR_WALK_RIPPLE.rings).toBeGreaterThan(1);
-    expect(FLOOR_WALK_RIPPLE.expand).toBeGreaterThan(2.8);
+    expect(FLOOR_RIPPLE_BAND).toBeGreaterThan(0.6);
+    expect(FLOOR_RIPPLE_BAND).toBeLessThan(0.76);
+    expect(walkRippleBandRadius('floor', 0)).toBeLessThan(walkRippleRadius('floor', 0));
+    expect(FLOOR_WALK_RIPPLE.expand * FLOOR_RIPPLE_BAND).toBeGreaterThan(2.8);
+    expect(walkRippleLead('floor', 0)).toBeGreaterThan(3.5);
     expect(walkRippleLead('floor', 0.9)).toBeGreaterThan(2.8);
     expect(walkRippleLead('floor', 1.2)).toBeGreaterThan(walkRippleLead('floor', 0.9));
-    expect(walkRippleLead('floor', FLOOR_WALK_RIPPLE.life, 0)).toBeGreaterThan(2.8);
+    expect(walkRippleLead('floor', FLOOR_WALK_RIPPLE.life, 0)).toBeGreaterThan(4);
     expect(walkRippleRadius('floor', FLOOR_WALK_RIPPLE.life)).toBeGreaterThan(walkRippleRadius('current', CURRENT_WALK_RIPPLE.life));
     expect(FLOOR_WALK_RIPPLE.alpha).toBeGreaterThan(CURRENT_WALK_RIPPLE.alpha);
     expect(FLOOR_WALK_RIPPLE.fadeIn).toBeGreaterThan(0);
