@@ -212,6 +212,8 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     { key: 'fixed', label: '現行: 1.8秒' },
     { key: 'tour', label: '試作: ツアー徒歩' },
     { key: 'all', label: '試作: 自動移動すべて徒歩' },
+    { key: 'compact', label: '試作: ツアー短縮' },
+    { key: 'far', label: '試作: 遠距離だけ短縮' },
   ];
   readonly lodTrial = signal<LodTrial>('baseline');
   readonly lodTrials = LOD_TRIALS;
@@ -324,7 +326,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     }
   }
   setMoveTrial(value: string): void {
-    if (value === 'fixed' || value === 'tour' || value === 'all') {
+    if (value === 'fixed' || value === 'tour' || value === 'all' || value === 'compact' || value === 'far') {
       this.moveTrial.set(value);
       this.engine?.setMoveTrial(value);
     }

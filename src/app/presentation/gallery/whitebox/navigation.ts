@@ -3,10 +3,9 @@ import { findPath, safeMove } from './pathfinding';
 import { focusWithNeighbors } from './focus-position';
 import {
   WALK_TRIAL,
-  planWalk,
+  planMove,
   shortestYaw,
   smoothstep,
-  usesWalkMove,
   walkDistanceAt,
   walkTurnDuration,
   type MoveTrial,
@@ -144,13 +143,21 @@ export class Navigation {
     const lengths = points.slice(1).map((p, i) => p.distanceTo(points[i]));
     const total = lengths.reduce((a, b) => a + b, 0);
     this.path = [];
-    const walk = usesWalkMove(this.moveTrial, this.touring) ? planWalk(total) : undefined;
+    const walk = planMove(this.moveTrial, this.touring, total);
     const arriveYaw = walk ? this.travelYaw(points, lengths, Math.max(0, total - 1e-4)) : yaw;
     const turnDuration = walk ? walkTurnDuration(shortestYaw(arriveYaw, yaw) - arriveYaw) : 0;
     this.transition = {
       points, lengths, total, fromYaw: this.yaw, fromPitch: this.pitch, yaw, pitch, elapsed: 0,
       walk, arriveYaw, turnDuration,
     };
+  }
+
+  private approachYaw(current: number, desired: number, dt: number): number {
+    const target = shortestYaw(current, desired);
+    const delta = target - current;
+    const limit = WALK_TRIAL.yawRate * dt;
+    if (Math.abs(delta) <= limit) return target;
+    return current + Math.sign(delta) * limit;
   }
 
   private travelYaw(points: THREE.Vector3[], lengths: number[], distance: number): number {
@@ -181,12 +188,14 @@ export class Navigation {
       t.elapsed += dt;
       if (t.walk) {
         if (t.elapsed < t.walk.travelDuration) {
-          const distance = walkDistanceAt(t.elapsed, t.walk);
+          const distance = walkDistanceAt(t.elapsed, t.walk, t.walk.accel);
           this.placeAlong(t.points, t.lengths, distance);
           const travelYaw = this.travelYaw(t.points, t.lengths, distance);
           const align = smoothstep(t.elapsed / Math.min(WALK_TRIAL.alignTime, Math.max(t.walk.travelDuration, 1e-3)));
-          if (align < 1) this.yaw = THREE.MathUtils.lerp(t.fromYaw, shortestYaw(t.fromYaw, travelYaw), align);
-          else this.yaw = shortestYaw(this.yaw, travelYaw);
+          const desired = align < 1
+            ? THREE.MathUtils.lerp(t.fromYaw, shortestYaw(t.fromYaw, travelYaw), align)
+            : travelYaw;
+          this.yaw = this.approachYaw(this.yaw, desired, dt);
           this.pitch = THREE.MathUtils.lerp(t.fromPitch, 0, align);
         } else {
           this.camera.position.copy(t.points[t.points.length - 1]);

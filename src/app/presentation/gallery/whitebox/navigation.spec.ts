@@ -290,6 +290,36 @@ describe('Navigation', () => {
     expect(navigation.isFocusSettled()).toBe(true);
   });
 
+  it('measures yaw and speed across a path corner during a walk move', () => {
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+    camera.position.set(0, 1.65, 0);
+    camera.lookAt(1, 1.65, 0);
+    const navigation = new Navigation(camera, []);
+    navigation.setMoveTrial('all');
+    const internal = navigation as unknown as { startPath(path: THREE.Vector3[], yaw: number, pitch: number): void };
+    internal.startPath([new THREE.Vector3(4, 1.65, 0), new THREE.Vector3(4, 1.65, -4)], camera.rotation.y, 0);
+    let prevYaw = camera.rotation.y;
+    let prev = camera.position.clone();
+    let maxYawStep = 0;
+    let maxSpeed = 0;
+    let cornerYawStep = 0;
+    for (let i = 0; i < 220; i++) {
+      navigation.update(0.05);
+      const yawStep = Math.abs(THREE.MathUtils.euclideanModulo(camera.rotation.y - prevYaw + Math.PI, Math.PI * 2) - Math.PI);
+      const speed = camera.position.distanceTo(prev) / 0.05;
+      maxYawStep = Math.max(maxYawStep, yawStep);
+      maxSpeed = Math.max(maxSpeed, speed);
+      if (camera.position.x > 3.7 && camera.position.z > -0.4) cornerYawStep = Math.max(cornerYawStep, yawStep);
+      prevYaw = camera.rotation.y;
+      prev = camera.position.clone();
+      if (!navigation.isTransitioning() && i > 4) break;
+    }
+    // Recorded for the corner review. A snap would be near a quarter turn in one 0.05s step.
+    expect(maxSpeed).toBeLessThan(4.2);
+    expect(maxYawStep).toBeLessThan(0.35);
+    expect(cornerYawStep).toBeLessThan(0.35);
+  });
+
   it('cancels a tour walk and still dwells before the next work', () => {
     const { camera, board, navigation } = setup();
     const second = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
