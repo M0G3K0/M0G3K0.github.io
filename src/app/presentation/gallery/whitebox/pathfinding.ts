@@ -6,7 +6,7 @@ const CLEARANCE = 0.42;
 const CELL = 0.5;
 const LIMIT = 500;
 
-function blocked(point: THREE.Vector3, boards: THREE.Mesh[]): boolean {
+export function blocked(point: THREE.Vector3, boards: THREE.Mesh[]): boolean {
   return boards.some(board => {
     if (board.userData['passThrough']) return false;
     const local = board.worldToLocal(point.clone());

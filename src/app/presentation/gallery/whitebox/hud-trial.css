@@ -55,21 +55,18 @@
   font-weight: 650;
 }
 
-.hud.hud-trial-bracket .video-play-nav:hover .hud-label {
-  color: #122028;
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-
 .hud.hud-trial-bracket button.about .hud-label {
   color: rgba(29, 48, 57, 0.74);
   font-weight: 450;
 }
 
-.hud.hud-trial-bracket button.pill:hover .hud-label {
-  color: #122028;
-  text-decoration: underline;
-  text-underline-offset: 4px;
+@media (hover: hover) and (pointer: fine) {
+  .hud.hud-trial-bracket .video-play-nav:hover .hud-label,
+  .hud.hud-trial-bracket button.pill:hover .hud-label {
+    color: #122028;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
 }
 
 .hud.hud-trial-frame .hud-label,

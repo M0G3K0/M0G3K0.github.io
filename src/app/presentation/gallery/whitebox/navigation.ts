@@ -1,6 +1,17 @@
 import * as THREE from 'three';
-import { findPath, safeMove } from './pathfinding';
+import { blocked, findPath, safeMove } from './pathfinding';
+import { retreatPathClear } from './retreat-position';
 import { focusWithNeighbors } from './focus-position';
+import {
+  WALK_TRIAL,
+  planMove,
+  shortestYaw,
+  smoothstep,
+  walkDistanceAt,
+  walkTurnDuration,
+  type MoveTrial,
+  type WalkPlan,
+} from './move-trial';
 
 // Step 2 の操作検証用。実機で触って調整する値。
 export const NAVIGATION = {
@@ -16,6 +27,7 @@ export type Command =
   | { type: 'look'; x: number; y: number }
   | { type: 'focus'; index: number }
   | { type: 'walk'; position: THREE.Vector3 }
+  | { type: 'retreat'; position: THREE.Vector3; lookAt?: THREE.Vector3; via?: THREE.Vector3 }
   | { type: 'next' | 'previous' | 'release' };
 
 export class Navigation {
@@ -25,19 +37,34 @@ export class Navigation {
   private pitch = 0;
   // カメラの選択状態のみ。動画再生状態は Step 7 で別に管理する。
   private selected = -1;
-  private transition?: { points: THREE.Vector3[]; lengths: number[]; total: number; fromYaw: number; fromPitch: number; yaw: number; pitch: number; elapsed: number };
+  private transition?: {
+    points: THREE.Vector3[]; lengths: number[]; total: number;
+    fromYaw: number; fromPitch: number; yaw: number; pitch: number; elapsed: number;
+    walk?: WalkPlan;
+    arrival?: { yaw: number; pitch: number; target: number; duration: number };
+  };
+  private moveTrial: MoveTrial = 'fixed';
   private focused = false;
+  private allowOtherFocusFace = false;
   isFocusSettled(): boolean { return this.focused && !this.transition && this.selected >= 0; }
   isTransitioning(): boolean { return !!this.transition; }
   private path: THREE.Vector3[] = [];
   private touring = false;
   private dwell = 0;
+  private tourOrigin = 0;
+  private tourEnd: 'last' | 'loop' = 'last';
+  private keepFocusAtTourEnd = false;
   private onSelectionChange: (index: number) => void = () => {};
+  private onArrival: (index: number) => void = () => {};
   private onTourChange: (active: boolean) => void = () => {};
 
+  setMoveTrial(trial: MoveTrial): void { this.moveTrial = trial; }
+  getMoveTrial(): MoveTrial { return this.moveTrial; }
   setSelectionListener(listener: (index: number) => void): void { this.onSelectionChange = listener; }
+  setArrivalListener(listener: (index: number) => void): void { this.onArrival = listener; }
   setTourListener(listener: (active: boolean) => void): void { this.onTourChange = listener; }
   isTouring(): boolean { return this.touring; }
+  setFocusFaceFallback(enabled: boolean): void { this.allowOtherFocusFace = enabled; }
   setBoards(boards: THREE.Mesh[]): void {
     this.boards = boards;
     this.selected = -1;
@@ -45,18 +72,25 @@ export class Navigation {
     this.transition = undefined;
     this.focused = false;
   }
-  startTour(): void {
+  startTour(fromIndex = 0, end: 'last' | 'loop' = 'last', keepFocusAtEnd = false): void {
     if (!this.boards.length) { this.stopTour(); return; }
+    const index = Math.max(0, Math.min(this.boards.length - 1, fromIndex));
     this.touring = true;
     this.dwell = 0;
+    this.tourOrigin = index;
+    this.tourEnd = end;
+    this.keepFocusAtTourEnd = keepFocusAtEnd;
     this.onTourChange(true);
-    this.focus(0);
+    if (this.selected === index && this.focused && !this.transition) return;
+    this.focus(index);
   }
-  stopTour(): void {
+  stopTour(keepSettledFocus = false): void {
     if (!this.touring) return;
+    const settled = this.isFocusSettled();
     this.touring = false;
     this.transition = undefined;
-    this.focused = false;
+    this.focused = keepSettledFocus && settled;
+    if (keepSettledFocus && !settled) this.onSelectionChange(-1);
     this.onTourChange(false);
   }
 
@@ -91,6 +125,7 @@ export class Navigation {
         this.pitch = THREE.MathUtils.clamp(this.pitch - command.y * NAVIGATION.lookSensitivity, -NAVIGATION.pitchLimit, NAVIGATION.pitchLimit);
         break;
       case 'walk': this.walk(command.position); break;
+      case 'retreat': this.retreat(command.position, command.lookAt, command.via); break;
       case 'focus': this.focus(command.index); break;
       case 'next': if (this.boards.length) this.focus((this.selected + 1 + this.boards.length) % this.boards.length); break;
       case 'previous': if (this.boards.length) this.focus((this.selected < 0 ? 0 : this.selected - 1 + this.boards.length) % this.boards.length); break;
@@ -106,13 +141,28 @@ export class Navigation {
     this.focused = true;
     this.velocity.set(0, 0, 0);
     const center = board.getWorldPosition(new THREE.Vector3());
-    const to = focusWithNeighbors(this.camera, this.boards, index);
+    let to = focusWithNeighbors(this.camera, this.boards, index);
+    // 縦画面では横長作品の鑑賞位置が別の板に重なることがある。
+    // ツアーの着地点が塞がるときだけ、同じ面の正面で最短の空き位置まで下がる。
+    if (this.touring && blocked(to, this.boards)) {
+      const outward = to.clone().sub(center).setY(0).normalize();
+      for (let i = 0; i < 10 && blocked(to, this.boards); i++) to.addScaledVector(outward, 0.1);
+    }
+    let path = findPath(this.camera.position, to, this.boards);
+    // Portrait framing can put the preferred viewing point inside a different board.
+    if (this.allowOtherFocusFace && !this.reachesFocus(path, to)) {
+      to = focusWithNeighbors(this.camera, this.boards, index, true);
+      path = findPath(this.camera.position, to, this.boards);
+    }
     const direction = center.clone().sub(to).normalize();
     let targetYaw = Math.atan2(-direction.x, -direction.z);
     targetYaw = this.yaw + THREE.MathUtils.euclideanModulo(targetYaw - this.yaw + Math.PI, 2 * Math.PI) - Math.PI;
-    const path = findPath(this.camera.position, to, this.boards);
-    if (!path || path[path.length - 1].distanceTo(to) > 0.15) { this.selected = -1; this.transition = undefined; this.path = []; this.focused = false; this.onSelectionChange(-1); this.stopTour(); return; }
+    if (!this.reachesFocus(path, to)) { this.selected = -1; this.transition = undefined; this.path = []; this.focused = false; this.onSelectionChange(-1); this.stopTour(); return; }
     this.startPath(path, targetYaw, Math.asin(direction.y));
+  }
+
+  private reachesFocus(path: THREE.Vector3[] | null, target: THREE.Vector3): path is THREE.Vector3[] {
+    return !!path?.length && path[path.length - 1].distanceTo(target) <= 0.15;
   }
 
   private walk(position: THREE.Vector3): void {
@@ -121,28 +171,104 @@ export class Navigation {
     if (path.length) this.startPath(path, this.yaw, this.pitch);
   }
 
+  private retreat(position: THREE.Vector3, lookAt?: THREE.Vector3, via?: THREE.Vector3): void {
+    this.focused = false; this.onSelectionChange(-1); this.velocity.set(0, 0, 0);
+    const path = via ? [via.clone(), position.clone()] : [position.clone()];
+    const points = [this.camera.position, ...path];
+    if (points.slice(1).some((point, index) => !retreatPathClear(points[index], point, this.boards))) return;
+    let yaw = this.yaw, pitch = this.pitch;
+    if (lookAt) {
+      const direction = lookAt.clone().sub(position).normalize();
+      yaw = Math.atan2(-direction.x, -direction.z);
+      yaw = this.yaw + THREE.MathUtils.euclideanModulo(yaw - this.yaw + Math.PI, 2 * Math.PI) - Math.PI;
+      pitch = Math.asin(direction.y);
+    }
+    this.startPath(path, yaw, pitch);
+  }
+
   private startPath(path: THREE.Vector3[], yaw: number, pitch: number): void {
     const points = [this.camera.position.clone(), ...path.map(p => p.clone())];
     const lengths = points.slice(1).map((p, i) => p.distanceTo(points[i]));
+    const total = lengths.reduce((a, b) => a + b, 0);
     this.path = [];
-    this.transition = { points, lengths, total: lengths.reduce((a, b) => a + b, 0), fromYaw: this.yaw, fromPitch: this.pitch, yaw, pitch, elapsed: 0 };
+    const walk = planMove(this.moveTrial, this.touring, total);
+    this.transition = {
+      points, lengths, total, fromYaw: this.yaw, fromPitch: this.pitch, yaw, pitch, elapsed: 0,
+      walk,
+    };
+  }
+
+  private approachYaw(current: number, desired: number, dt: number): number {
+    const target = shortestYaw(current, desired);
+    const delta = target - current;
+    const limit = WALK_TRIAL.yawRate * dt;
+    if (Math.abs(delta) <= limit) return target;
+    return current + Math.sign(delta) * limit;
+  }
+
+  private travelYaw(points: THREE.Vector3[], lengths: number[], distance: number): number {
+    let segment = 0;
+    let remain = distance;
+    while (segment < lengths.length - 1 && remain > lengths[segment]) remain -= lengths[segment++];
+    const from = points[segment];
+    const to = points[Math.min(segment + 1, points.length - 1)];
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    if (dx * dx + dz * dz < 1e-8) return this.yaw;
+    return Math.atan2(-dx, -dz);
+  }
+
+  private placeAlong(points: THREE.Vector3[], lengths: number[], distance: number): void {
+    let segment = 0;
+    let remain = distance;
+    while (segment < lengths.length - 1 && remain > lengths[segment]) remain -= lengths[segment++];
+    const length = lengths[segment] ?? 0;
+    const next = points[Math.min(segment + 1, points.length - 1)];
+    this.camera.position.copy(points[segment]).lerp(next, length > 0 ? Math.min(1, remain / length) : 1);
   }
 
   update(delta: number): void {
     const dt = Math.min(delta, 0.05);
+    const wasMoving = this.isTransitioning();
     if (this.transition) {
       const t = this.transition;
       t.elapsed += dt;
-      const progress = Math.min(t.elapsed / NAVIGATION.focusDuration, 1);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      let distance = eased * t.total;
-      let segment = 0;
-      while (segment < t.lengths.length - 1 && distance > t.lengths[segment]) distance -= t.lengths[segment++];
-      const length = t.lengths[segment];
-      this.camera.position.copy(t.points[segment]).lerp(t.points[segment + 1], length > 0 ? Math.min(1, distance / length) : 1);
-      this.yaw = THREE.MathUtils.lerp(t.fromYaw, t.yaw, eased);
-      this.pitch = THREE.MathUtils.lerp(t.fromPitch, t.pitch, eased);
-      if (progress === 1) this.transition = undefined;
+      if (t.walk) {
+        if (t.elapsed < t.walk.travelDuration) {
+          const distance = walkDistanceAt(t.elapsed, t.walk, t.walk.accel);
+          this.placeAlong(t.points, t.lengths, distance);
+          const travelYaw = this.travelYaw(t.points, t.lengths, distance);
+          const align = smoothstep(t.elapsed / Math.min(WALK_TRIAL.alignTime, Math.max(t.walk.travelDuration, 1e-3)));
+          const desired = align < 1
+            ? THREE.MathUtils.lerp(t.fromYaw, shortestYaw(t.fromYaw, travelYaw), align)
+            : travelYaw;
+          this.yaw = this.approachYaw(this.yaw, desired, dt);
+          this.pitch = THREE.MathUtils.lerp(t.fromPitch, 0, align);
+        } else {
+          this.camera.position.copy(t.points[t.points.length - 1]);
+          // 最後の折れ点で追従が遅れていても、直前の視線から正対する。
+          if (!t.arrival) {
+            const target = shortestYaw(this.yaw, t.yaw);
+            const angle = Math.abs(target - this.yaw);
+            // smoothstep の最大傾きは 1.5。小角や反転でも角速度の上限を守る。
+            const duration = Math.max(walkTurnDuration(angle), 1.5 * angle / WALK_TRIAL.yawRate);
+            t.arrival = { yaw: this.yaw, pitch: this.pitch, target, duration };
+          }
+          const { yaw, pitch, target, duration } = t.arrival;
+          const elapsed = t.elapsed - t.walk.travelDuration;
+          const turn = duration > 0 ? smoothstep(elapsed / duration) : 1;
+          this.yaw = THREE.MathUtils.lerp(yaw, target, turn);
+          this.pitch = THREE.MathUtils.lerp(pitch, t.pitch, turn);
+          if (elapsed >= duration) this.transition = undefined;
+        }
+      } else {
+        const progress = Math.min(t.elapsed / NAVIGATION.focusDuration, 1);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        this.placeAlong(t.points, t.lengths, eased * t.total);
+        this.yaw = THREE.MathUtils.lerp(t.fromYaw, t.yaw, eased);
+        this.pitch = THREE.MathUtils.lerp(t.fromPitch, t.pitch, eased);
+        if (progress === 1) this.transition = undefined;
+      }
     } else if (!this.focused) {
       const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
@@ -158,12 +284,17 @@ export class Navigation {
     }
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.set(this.pitch, this.yaw, 0);
+    if (wasMoving && this.isFocusSettled()) this.onArrival(this.selected);
     if (this.touring && !this.transition) {
       this.dwell += dt;
       if (this.dwell >= NAVIGATION.tourDwell) {
         this.dwell = 0;
-        if (this.selected + 1 < this.boards.length) this.focus(this.selected + 1);
-        else this.stopTour();
+        const next = (this.selected + 1) % this.boards.length;
+        if (this.tourEnd === 'loop') {
+          if (this.selected < 0 || next === this.tourOrigin) this.stopTour(this.keepFocusAtTourEnd);
+          else this.focus(next);
+        } else if (this.selected + 1 < this.boards.length) this.focus(this.selected + 1);
+        else this.stopTour(this.keepFocusAtTourEnd);
       }
     }
   }
