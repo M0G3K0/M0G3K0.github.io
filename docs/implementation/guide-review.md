@@ -15,3 +15,14 @@ GLB は [plain-animal-3d の 42fb6f1](https://github.com/M0G3K0/plain-animal-3d/
 - 作品01・08では鑑賞面の反対側に全身を置き、右上へ斜めに移動して約2.5秒で引っ込む。隠れる部分は額の描画で遮蔽する。横が塞がると右上の上側を判定し、作品やHUDを避ける範囲が足りなければ見送る。
 - 追従は停止後に世界座標の開始点と着地点を決め、右の奥から約0.95秒で近づく。視線の正面を横切らず、急旋回・フォーカス移動・ツアー・拡大では退避する。
 - world 案ではモデルに焼き込まれた色を使い、シーンの霧を維持する。形・テクスチャとギャラリー全体の照明設定は共通。
+
+## 22度の目で頬の丸みを比較
+
+world 案で `&guideModel=cheeks` は頬＋1.5%、`&guideModel=fuller` は＋4%。指定を外すと従来のモデル。入口の一行は初回の操作で消え、`&guideHint=0` なら最初から表示しない。手振りはどちらも入口で一度再生する。
+
+モデルは [plain-animal-3d の b7a9acb](https://github.com/M0G3K0/plain-animal-3d/tree/b7a9acb64c156878e505ae18584af6361a06d801/red-panda) の README と同じコマンドで生成。どちらも `subtle / bowl-ao-soft / organic / gentle` を使う。`gentle` の目は約22度。
+
+| モデル | SHA-256 |
+| --- | --- |
+| cheeks | `ade2d3df07c1666d9ce4510af32b11c61de4585ad4c467cf0517aba7bc474cdb` |
+| fuller | `92c9340d0c31c1b4d54f16886dd80030e00853cd71d46658e365f77d75255ba0` |

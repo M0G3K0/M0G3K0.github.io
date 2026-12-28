@@ -14,8 +14,14 @@ export interface GuidePath {
 }
 
 export function guideReviewOptions(params: URLSearchParams) {
+  const world = params.get('guideMotion') === 'world';
+  const model = params.get('guideModel');
   return {
-    world: params.get('guideMotion') === 'world',
+    world,
+    asset: !world ? 'guide-review-red-panda.glb'
+      : model === 'cheeks' ? 'guide-review-red-panda-cheeks.glb'
+      : model === 'fuller' ? 'guide-review-red-panda-fuller.glb'
+      : 'guide-review-red-panda.glb',
     hint: params.get('guideHint') !== '0',
   };
 }

@@ -34,6 +34,8 @@ export class GuideReview {
   private peekUntil = 0;
   private phase?: GuidePhase;
   private phaseTime = 0;
+  private hintDismissed = false;
+  private waved = false;
   private path?: GuidePath;
   private readonly bounds = new THREE.Box3();
   private viewport = '';
@@ -48,10 +50,10 @@ export class GuideReview {
   ) {
     this.label = document.createElement('div');
     this.label.className = 'guide-review-note';
-    this.label.textContent = 'ドラッグで見回す · 作品を押して鑑賞';
+    this.label.textContent = 'ドラッグで見回す・作品を押して近づく';
     Object.assign(this.label.style, {
       position: 'absolute', zIndex: '1', pointerEvents: 'none', transition: 'none', color: '#1d3039',
-      font: '11px sans-serif', textAlign: 'right', lineHeight: '1.4', maxWidth: '132px',
+      font: '11px sans-serif', textAlign: 'right', lineHeight: '1.4', whiteSpace: 'nowrap',
       background: 'rgba(245,249,250,.88)', padding: '4px 6px', borderRadius: '4px',
     });
     this.label.hidden = true;
@@ -59,9 +61,13 @@ export class GuideReview {
     this.root.visible = false;
     scene.add(this.root);
     for (const event of ['pointerdown', 'keydown', 'wheel']) {
-      container.addEventListener(event, () => { this.quiet = 0; this.peekUntil = 0; }, { signal: this.abort.signal });
+      container.addEventListener(event, () => {
+        this.dismissHint();
+        this.quiet = 0;
+        this.peekUntil = 0;
+      }, { signal: this.abort.signal });
     }
-    void new GLTFLoader().loadAsync('img/guide-review-red-panda.glb').then(gltf => {
+    void new GLTFLoader().loadAsync(`img/${options.asset}`).then(gltf => {
       if (this.disposed) { disposeModel(gltf.scene); return; }
       this.model = gltf.scene;
       if (this.options.world) {
@@ -99,6 +105,11 @@ export class GuideReview {
     });
   }
 
+  private dismissHint(): void {
+    this.hintDismissed = true;
+    this.label.hidden = true;
+  }
+
   noteManualWalk(): void {
     this.explored = true;
     this.quiet = 0;
@@ -114,6 +125,7 @@ export class GuideReview {
     this.initialized = true;
     if (!frame.blocked && !frame.artwork && moved) this.explored = true;
     if (turned) this.turned = true;
+    if (moved || turned || frame.blocked) this.dismissHint();
     if (frame.blocked || moved || turned || frame.eligibleWork !== this.focusedWork) {
       this.quiet = 0;
       this.peekUntil = 0;
@@ -168,7 +180,10 @@ export class GuideReview {
     if (phase !== this.phase) {
       this.phase = phase;
       this.phaseTime = 0;
-      if (phase === 'entrance') this.wave?.reset().play();
+      if (phase === 'entrance' && !this.waved) {
+        this.wave?.reset().play();
+        this.waved = true;
+      }
       if (phase === 'peek' && !this.greeted.has(frame.eligibleWork)) {
         this.greeted.add(frame.eligibleWork);
         this.peekUntil = this.elapsed + 2.5;
@@ -218,7 +233,7 @@ export class GuideReview {
     this.root.visible = true;
     this.container.dataset['guideReviewState'] = phase;
     this.label.hidden = true;
-    if (phase === 'entrance' && this.options.hint) {
+    if (phase === 'entrance' && this.options.hint && !this.hintDismissed) {
       this.label.style.right = `${width - slot.left - slot.width}px`;
       this.label.hidden = false;
       const labelHeight = this.label.offsetHeight;
