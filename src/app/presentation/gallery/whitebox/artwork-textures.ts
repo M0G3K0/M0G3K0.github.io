@@ -1,0 +1,311 @@
+import * as THREE from 'three';
+import type { Work } from '../../../domain/works/works';
+import {
+  LOD_MEMORY,
+  artworkAssetUrl,
+  chooseLod,
+  estimateLodBytes,
+  lodRank,
+  originalLongSide,
+  projectedLongSidePx,
+  type LodLevel,
+  type LodTrial,
+} from './artwork-lod';
+import { boardDimensions } from './board-dimensions';
+
+export interface ArtworkLoadStats {
+  requests: number;
+  completed: number;
+  failed: number;
+  ignored: number;
+  lastLoadMs: number | null;
+  totalLoadMs: number;
+}
+
+export interface ArtworkLodSnapshot {
+  trial: LodTrial;
+  slots: { workIndex: number; lod: LodLevel; pending: LodLevel | null; projectedPx: number; focused: boolean }[];
+  estimatedBytes: number;
+  cacheEntries: number;
+  loads: ArtworkLoadStats;
+}
+
+interface CacheEntry {
+  image: HTMLImageElement | HTMLCanvasElement;
+  bytes: number;
+  usedAt: number;
+}
+
+interface Slot {
+  workIndex: number;
+  ratio: number;
+  texture: THREE.Texture;
+  lod: LodLevel;
+  pending: LodLevel | null;
+  generation: number;
+  lastChangeAt: number;
+  projectedPx: number;
+  disposed: boolean;
+  ready: boolean;
+}
+
+export type ImageLoader = (url: string) => Promise<HTMLImageElement>;
+
+function defaultLoader(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error(`load failed: ${url}`));
+    image.src = url;
+  });
+}
+
+function fallbackImage(work: Work, ratio: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = Math.round(512 / ratio);
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#d5e0e4';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#29383e';
+    ctx.font = '24px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(work.type === 'movie' ? 'VIDEO' : 'IMAGE', canvas.width / 2, canvas.height / 2);
+  }
+  return canvas;
+}
+
+export class ArtworkTextureManager {
+  private readonly slots: Slot[] = [];
+  private readonly cache = new Map<string, CacheEntry>();
+  private readonly inflight = new Map<string, Promise<HTMLImageElement>>();
+  private disposed = false;
+  private clock = 0;
+  readonly loads: ArtworkLoadStats = { requests: 0, completed: 0, failed: 0, ignored: 0, lastLoadMs: null, totalLoadMs: 0 };
+
+  constructor(
+    private readonly works: Work[],
+    private trial: LodTrial,
+    private readonly baseURI: string,
+    private readonly loader: ImageLoader = defaultLoader,
+  ) {}
+
+  getTrial(): LodTrial { return this.trial; }
+
+  setTrial(trial: LodTrial): void {
+    this.trial = trial;
+    this.slots.forEach(slot => {
+      if (slot.disposed) return;
+      if (trial === 'adaptive') {
+        slot.generation += 1;
+        slot.pending = null;
+        return;
+      }
+      this.request(slot, this.initialLodFor(this.works[slot.workIndex]));
+    });
+  }
+
+  private initialLodFor(work: Work): LodLevel {
+    const initial = this.initialLod();
+    if (initial === 'original') return 'original';
+    return originalLongSide(work) <= initial ? 'original' : initial;
+  }
+
+  createTexture(workIndex: number, ratio: number): THREE.Texture {
+    const texture = new THREE.Texture();
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const slot: Slot = {
+      workIndex,
+      ratio,
+      texture,
+      lod: this.initialLod(),
+      pending: null,
+      generation: 0,
+      lastChangeAt: 0,
+      projectedPx: 0,
+      disposed: false,
+      ready: false,
+    };
+    this.slots.push(slot);
+    this.request(slot, slot.lod);
+    return texture;
+  }
+
+  update(options: {
+    camera: THREE.Camera;
+    boards: THREE.Mesh[];
+    selected: number;
+    viewportHeight: number;
+    pixelRatio: number;
+    now: number;
+  }): void {
+    if (this.disposed) return;
+    this.clock = options.now;
+    const camera = options.camera as THREE.PerspectiveCamera;
+    options.boards.forEach((board, index) => {
+      const slot = this.slotForBoard(board);
+      if (!slot || slot.disposed) return;
+      const size = boardDimensions(board);
+      const distance = camera.position.distanceTo(board.position);
+      slot.projectedPx = projectedLongSidePx(size.width, size.height, distance, camera.fov, options.viewportHeight, options.pixelRatio);
+      const work = this.works[slot.workIndex];
+      const focused = index === options.selected;
+      const wanted = chooseLod({
+        trial: this.trial,
+        projectedPx: slot.projectedPx,
+        originalLong: originalLongSide(work),
+        current: slot.lod,
+        focused,
+        now: options.now,
+        lastChangeAt: slot.lastChangeAt,
+      });
+      if (wanted !== slot.lod && wanted !== slot.pending) this.request(slot, wanted);
+    });
+    this.enforceBudget(options.selected, options.boards);
+  }
+
+  snapshot(boards: THREE.Mesh[], selected: number): ArtworkLodSnapshot {
+    return {
+      trial: this.trial,
+      slots: boards.map((board, index) => {
+        const slot = this.slotForBoard(board);
+        return {
+          workIndex: slot?.workIndex ?? -1,
+          lod: slot?.lod ?? 'original',
+          pending: slot?.pending ?? null,
+          projectedPx: slot?.projectedPx ?? 0,
+          focused: index === selected,
+        };
+      }),
+      estimatedBytes: this.estimatedBytes(),
+      cacheEntries: this.cache.size,
+      loads: { ...this.loads },
+    };
+  }
+
+  estimatedBytes(): number {
+    return this.slots.reduce((sum, slot) => slot.disposed ? sum : sum + estimateLodBytes(this.works[slot.workIndex], slot.lod), 0);
+  }
+
+  disposeSlot(texture: THREE.Texture): void {
+    const slot = this.slots.find(item => item.texture === texture);
+    if (!slot) return;
+    slot.disposed = true;
+    slot.generation += 1;
+    slot.texture.dispose();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.slots.forEach(slot => {
+      slot.disposed = true;
+      slot.generation += 1;
+      slot.texture.dispose();
+    });
+    this.cache.clear();
+    this.inflight.clear();
+  }
+
+  private initialLod(): LodLevel {
+    if (this.trial === '512') return 512;
+    if (this.trial === '1024') return 1024;
+    if (this.trial === 'adaptive') return 512;
+    return 'original';
+  }
+
+  private slotForBoard(board: THREE.Mesh): Slot | undefined {
+    const map = (board.material as THREE.MeshBasicMaterial).map;
+    return this.slots.find(slot => slot.texture === map);
+  }
+
+  private request(slot: Slot, level: LodLevel): void {
+    const work = this.works[slot.workIndex];
+    const url = artworkAssetUrl(work, level, this.baseURI);
+    const generation = ++slot.generation;
+    slot.pending = level;
+    const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.loads.requests += 1;
+    this.loadImage(url).then(image => {
+      const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - started;
+      if (this.disposed || slot.disposed || generation !== slot.generation) {
+        this.loads.ignored += 1;
+        return;
+      }
+      this.applyImage(slot, image, level);
+      this.loads.completed += 1;
+      this.loads.lastLoadMs = elapsed;
+      this.loads.totalLoadMs += elapsed;
+    }).catch(() => {
+      if (this.disposed || slot.disposed || generation !== slot.generation) {
+        this.loads.ignored += 1;
+        return;
+      }
+      this.loads.failed += 1;
+      if (!slot.ready) this.applyImage(slot, fallbackImage(work, slot.ratio), slot.lod);
+      slot.pending = null;
+    });
+  }
+
+  private loadImage(url: string): Promise<HTMLImageElement> {
+    const cached = this.cache.get(url);
+    if (cached?.image instanceof HTMLImageElement) {
+      cached.usedAt = this.clock;
+      return Promise.resolve(cached.image);
+    }
+    const pending = this.inflight.get(url);
+    if (pending) return pending;
+    const task = this.loader(url).then(image => {
+      this.inflight.delete(url);
+      this.remember(url, image);
+      return image;
+    }).catch(error => {
+      this.inflight.delete(url);
+      throw error;
+    });
+    this.inflight.set(url, task);
+    return task;
+  }
+
+  private remember(url: string, image: HTMLImageElement): void {
+    this.cache.set(url, { image, bytes: image.naturalWidth * image.naturalHeight * 4, usedAt: this.clock });
+    this.trimCache();
+  }
+
+  private trimCache(): void {
+    if (this.cache.size <= LOD_MEMORY.cacheEntries) return;
+    const live = new Set(this.slots.filter(slot => !slot.disposed).map(slot => slot.texture.image));
+    const unused = [...this.cache.entries()]
+      .filter(([, entry]) => !live.has(entry.image))
+      .sort((a, b) => a[1].usedAt - b[1].usedAt);
+    while (this.cache.size > LOD_MEMORY.cacheEntries && unused.length) {
+      const [url] = unused.shift()!;
+      this.cache.delete(url);
+    }
+  }
+
+  private applyImage(slot: Slot, image: HTMLImageElement | HTMLCanvasElement, level: LodLevel): void {
+    slot.texture.image = image;
+    slot.texture.needsUpdate = true;
+    slot.texture.colorSpace = THREE.SRGBColorSpace;
+    slot.lod = level;
+    slot.pending = null;
+    slot.ready = true;
+    slot.lastChangeAt = this.clock;
+  }
+
+  private enforceBudget(selected: number, boards: THREE.Mesh[]): void {
+    if (this.trial !== 'adaptive') return;
+    if (this.estimatedBytes() <= LOD_MEMORY.adaptiveBudgetBytes) return;
+    const ranked = boards
+      .map((board, index) => ({ slot: this.slotForBoard(board), index, projected: this.slotForBoard(board)?.projectedPx ?? 0 }))
+      .filter(item => item.slot && !item.slot.disposed && item.index !== selected && item.slot.lod !== 512)
+      .sort((a, b) => a.projected - b.projected);
+    for (const item of ranked) {
+      if (this.estimatedBytes() <= LOD_MEMORY.adaptiveBudgetBytes) break;
+      const slot = item.slot!;
+      if (lodRank(slot.lod) > 0 && slot.pending !== 512) this.request(slot, 512);
+    }
+  }
+}
