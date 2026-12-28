@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { findPath, safeMove } from './pathfinding';
+import { blocked, findPath, safeMove } from './pathfinding';
 import { focusWithNeighbors } from './focus-position';
 import {
   WALK_TRIAL,
@@ -38,7 +38,8 @@ export class Navigation {
   private transition?: {
     points: THREE.Vector3[]; lengths: number[]; total: number;
     fromYaw: number; fromPitch: number; yaw: number; pitch: number; elapsed: number;
-    walk?: WalkPlan; arriveYaw: number; turnDuration: number;
+    walk?: WalkPlan;
+    arrival?: { yaw: number; pitch: number; target: number; duration: number };
   };
   private moveTrial: MoveTrial = 'fixed';
   private focused = false;
@@ -124,6 +125,12 @@ export class Navigation {
     this.velocity.set(0, 0, 0);
     const center = board.getWorldPosition(new THREE.Vector3());
     const to = focusWithNeighbors(this.camera, this.boards, index);
+    // 縦画面では横長作品の鑑賞位置が別の板に重なることがある。
+    // ツアーの着地点が塞がるときだけ、同じ面の正面で最短の空き位置まで下がる。
+    if (this.touring && blocked(to, this.boards)) {
+      const outward = to.clone().sub(center).setY(0).normalize();
+      for (let i = 0; i < 10 && blocked(to, this.boards); i++) to.addScaledVector(outward, 0.1);
+    }
     const direction = center.clone().sub(to).normalize();
     let targetYaw = Math.atan2(-direction.x, -direction.z);
     targetYaw = this.yaw + THREE.MathUtils.euclideanModulo(targetYaw - this.yaw + Math.PI, 2 * Math.PI) - Math.PI;
@@ -144,11 +151,9 @@ export class Navigation {
     const total = lengths.reduce((a, b) => a + b, 0);
     this.path = [];
     const walk = planMove(this.moveTrial, this.touring, total);
-    const arriveYaw = walk ? this.travelYaw(points, lengths, Math.max(0, total - 1e-4)) : yaw;
-    const turnDuration = walk ? walkTurnDuration(shortestYaw(arriveYaw, yaw) - arriveYaw) : 0;
     this.transition = {
       points, lengths, total, fromYaw: this.yaw, fromPitch: this.pitch, yaw, pitch, elapsed: 0,
-      walk, arriveYaw, turnDuration,
+      walk,
     };
   }
 
@@ -199,12 +204,21 @@ export class Navigation {
           this.pitch = THREE.MathUtils.lerp(t.fromPitch, 0, align);
         } else {
           this.camera.position.copy(t.points[t.points.length - 1]);
-          const turn = t.turnDuration <= 0 ? 1 : smoothstep((t.elapsed - t.walk.travelDuration) / t.turnDuration);
-          const targetYaw = shortestYaw(t.arriveYaw, t.yaw);
-          this.yaw = THREE.MathUtils.lerp(t.arriveYaw, targetYaw, turn);
-          this.pitch = THREE.MathUtils.lerp(0, t.pitch, turn);
+          // 最後の折れ点で追従が遅れていても、直前の視線から正対する。
+          if (!t.arrival) {
+            const target = shortestYaw(this.yaw, t.yaw);
+            const angle = Math.abs(target - this.yaw);
+            // smoothstep の最大傾きは 1.5。小角や反転でも角速度の上限を守る。
+            const duration = Math.max(walkTurnDuration(angle), 1.5 * angle / WALK_TRIAL.yawRate);
+            t.arrival = { yaw: this.yaw, pitch: this.pitch, target, duration };
+          }
+          const { yaw, pitch, target, duration } = t.arrival;
+          const elapsed = t.elapsed - t.walk.travelDuration;
+          const turn = duration > 0 ? smoothstep(elapsed / duration) : 1;
+          this.yaw = THREE.MathUtils.lerp(yaw, target, turn);
+          this.pitch = THREE.MathUtils.lerp(pitch, t.pitch, turn);
+          if (elapsed >= duration) this.transition = undefined;
         }
-        if (t.elapsed >= t.walk.travelDuration + t.turnDuration) this.transition = undefined;
       } else {
         const progress = Math.min(t.elapsed / NAVIGATION.focusDuration, 1);
         const eased = 1 - Math.pow(1 - progress, 3);

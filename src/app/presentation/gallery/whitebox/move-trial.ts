@@ -40,9 +40,8 @@ export type WalkPlan = {
 };
 
 export function parseMoveTrial(debug: boolean, value: string | null): MoveTrial {
-  if (!debug) return 'fixed';
-  if (value === 'tour' || value === 'all' || value === 'fixed' || value === 'compact' || value === 'far') return value;
-  return 'fixed';
+  if (debug && (value === 'tour' || value === 'all' || value === 'fixed' || value === 'compact')) return value;
+  return 'far';
 }
 
 export function usesWalkMove(trial: MoveTrial, touring: boolean): boolean {
@@ -68,18 +67,19 @@ function speedForDuration(distance: number, duration: number, accel: number): nu
   return high;
 }
 
-export function planCompact(distance: number): WalkPlan {
+export function planCompact(distance: number, blend = 1): WalkPlan {
   const length = Math.max(0, distance);
-  const duration = compactDuration(length);
-  const speed = length <= 1e-6 ? 0 : speedForDuration(length, duration, COMPACT_TRIAL.accel);
-  const planned = travelDurationAt(length, Math.max(speed, 0.2), COMPACT_TRIAL.accel);
+  const duration = COMPACT_TRIAL.farWalkLimit + (compactDuration(length) - COMPACT_TRIAL.farWalkLimit) * blend;
+  const accel = WALK_TRIAL.accel + (COMPACT_TRIAL.accel - WALK_TRIAL.accel) * blend;
+  const speed = length <= 1e-6 ? 0 : speedForDuration(length, duration, accel);
+  const planned = travelDurationAt(length, Math.max(speed, 0.2), accel);
   return {
     distance: length,
     speed,
     peakSpeed: planned.peakSpeed,
     travelDuration: planned.duration,
     triangular: planned.triangular,
-    accel: COMPACT_TRIAL.accel,
+    accel,
   };
 }
 
@@ -88,7 +88,10 @@ export function planMove(trial: MoveTrial, touring: boolean, distance: number): 
   if (trial === 'compact') return planCompact(distance);
   if (trial === 'far') {
     const walk = planWalk(distance);
-    return walk.travelDuration > COMPACT_TRIAL.farWalkLimit ? planCompact(distance) : walk;
+    if (walk.travelDuration <= COMPACT_TRIAL.farWalkLimit) return walk;
+    // 徒歩上限を超える距離から 30m まで、時間と加速度を連続的に短縮案へ移す。
+    const limit = WALK_TRIAL.maxSpeed * (COMPACT_TRIAL.farWalkLimit - WALK_TRIAL.maxSpeed / WALK_TRIAL.accel);
+    return planCompact(distance, smoothstep((distance - limit) / (COMPACT_TRIAL.farDistance - limit)));
   }
   return planWalk(distance);
 }
@@ -128,7 +131,7 @@ export function planWalk(distance: number): WalkPlan {
   };
 }
 
-export function walkDistanceAt(elapsed: number, plan: WalkPlan, accel: number = WALK_TRIAL.accel): number {
+export function walkDistanceAt(elapsed: number, plan: WalkPlan, accel: number = plan.accel): number {
   if (plan.distance <= 0 || plan.travelDuration <= 0) return plan.distance;
   if (elapsed <= 0) return 0;
   if (elapsed >= plan.travelDuration) return plan.distance;
