@@ -170,7 +170,7 @@ export class Environment {
     let blend = `mix( color * vec3(0.95, 0.98, 1.0), base.rgb, ${CURRENT_WATER.highMix.toFixed(2)} ) + ${glint}`;
     if (this.waterTrial === 'depth') {
       vertex = vertex.replace('varying vec4 vUv;', 'varying vec4 vUv;\n\t\tvarying vec3 waterWorld;').replace('vUv = textureMatrix * vec4( position, 1.0 );', 'vUv = textureMatrix * vec4( position, 1.0 );\n\t\t\twaterWorld = ( modelMatrix * vec4( position, 1.0 ) ).xyz;');
-      blend = `mix( color * vec3(${DEPTH_WATER.floorNear.join(', ')}), base.rgb, mix(${DEPTH_WATER.highMixNear.toFixed(2)}, ${DEPTH_WATER.highMixFar.toFixed(2)}, smoothstep(0.12, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${DEPTH_WATER.fadeDistance.toFixed(1)}, 0.0, 1.0))) ) + ${glint}`;
+      blend = `mix( mix( color * vec3(${DEPTH_WATER.floorNear.join(', ')}), color * vec3(0.95, 0.98, 1.0), smoothstep(0.18, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${DEPTH_WATER.fadeDistance.toFixed(1)}, 0.0, 1.0)) ), base.rgb, mix(${DEPTH_WATER.highMixNear.toFixed(2)}, ${DEPTH_WATER.highMixFar.toFixed(2)}, smoothstep(0.12, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${DEPTH_WATER.fadeDistance.toFixed(1)}, 0.0, 1.0))) ) + ${glint}`;
     }
     let fragment = this.reflectorFragment.replace('vec4 base = texture2DProj( tDiffuse, vUv );', waveLine).replace('blendOverlay( base.rgb, color )', blend);
     if (this.waterTrial === 'depth') fragment = fragment.replace('varying vec4 vUv;', 'varying vec4 vUv;\n\t\tvarying vec3 waterWorld;');
