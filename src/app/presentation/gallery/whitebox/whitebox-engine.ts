@@ -7,6 +7,7 @@ import { ILLUST_RATIOS } from './board-sizes';
 import { boardDimensions } from './board-dimensions';
 import { BOARD_THICKNESS, EdgeFinish, backingMaterials, createGlassEdgeMaterial, createMatteBoardMaterial, createMistEnvironmentMap } from './board-finish';
 import { wrapBoards } from './loop-space';
+import { applyEntranceField, cameraTrialPose, defaultEntrancePose, parseSpaceTrial, type SpaceTrial } from './space-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 
 // 配置は画像の実寸比を使い、縦横を引き伸ばさない。
@@ -27,6 +28,7 @@ export class WhiteboxEngine {
   private readonly boards: THREE.Mesh[] = [];
   private activeBoards: THREE.Mesh[] = [];
   private layout: LayoutName | 'winding' = 'winding';
+  private spaceTrial: SpaceTrial = 'current';
   private variation = 1;
   private edgeFinish: EdgeFinish = 'glass';
   private readonly matteBoardMaterial = createMatteBoardMaterial();
@@ -56,6 +58,7 @@ export class WhiteboxEngine {
     const params = new URLSearchParams(window.location.search);
     const requested = params.get('debug') === '1' ? params.get('edges') : null;
     if (requested === 'matte' || requested === 'glass') this.edgeFinish = requested;
+    this.spaceTrial = parseSpaceTrial(params.get('debug') === '1', params.get('space'));
     this.camera.position.set(0, 1.65, 5);
     this.camera.lookAt(0, 1, -5);
     this.makeScene();
@@ -176,6 +179,8 @@ export class WhiteboxEngine {
   startTour(): void { this.navigation.startTour(); }
   stopTour(): void { this.navigation.stopTour(); }
   setLayout(name: LayoutName | 'winding'): void { this.layout = name; this.rebuildLayout(); }
+  setSpaceTrial(trial: SpaceTrial): void { this.spaceTrial = trial; this.environment.setMistFog(trial === 'mist'); this.resetView(); }
+  getSpaceTrial(): SpaceTrial { return this.spaceTrial; }
 
   setVariation(value: number): void { this.variation = value; this.rebuildLayout(); }
 
@@ -190,7 +195,13 @@ export class WhiteboxEngine {
       return { width, height, id: WORKS[index].image ?? WORKS[index].youtubeId ?? String(index) };
     });
     const raw = this.layout === 'winding' ? winding(sizes, LAYOUT_SETTINGS.gap, this.variation) : LAYOUTS[this.layout].place(sizes, LAYOUT_SETTINGS.gap);
-    const placements = fitLayoutToLoop(raw, sizes, this.camera.position, LAYOUT_SETTINGS.gap);
+    const fitCamera = this.spaceTrial === 'camera' || this.spaceTrial === 'field' ? this.layoutCamera() : this.camera.position;
+    let placements = fitLayoutToLoop(raw, sizes, fitCamera, LAYOUT_SETTINGS.gap);
+    if (this.spaceTrial === 'field' && this.activeBoards.length > 1) {
+      const first = placements[0], second = placements[1];
+      const pose = defaultEntrancePose(first, second, this.camera.aspect);
+      placements = applyEntranceField(placements, sizes, pose.position, pose.target, this.camera.aspect, LAYOUT_SETTINGS.gap);
+    }
     placements.forEach((placement, i) => {
       this.activeBoards[i].position.set(placement.x, placement.y, placement.z);
       this.activeBoards[i].rotation.set(0, placement.yaw, 0);
@@ -202,20 +213,27 @@ export class WhiteboxEngine {
     if (restartTour) this.navigation.startTour();
   }
 
+  private layoutCamera(): THREE.Vector3 {
+    if (!this.activeBoards.length) return this.camera.position;
+    const first = this.activeBoards[0];
+    const second = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
+    return defaultEntrancePose(first.position, second.position, this.camera.aspect).position;
+  }
+
   resetView(): void {
     this.navigation.stopTour();
     if (!this.activeBoards.length) return;
     const first = this.activeBoards[0];
+    const second = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
     // 入口位置は板の向きに引きずられない。向きのばらつきは入口から見える。
-    const position = first.position.clone();
-    position.z += this.camera.aspect < 0.8 ? 8 : 6;
-    if (this.camera.aspect >= 0.8) position.x -= 2.2;
-    position.y = 1.65;
-    const next = this.activeBoards[Math.min(1, this.activeBoards.length - 1)];
-    const target = this.camera.aspect < 0.8 ? first.position.clone().lerp(next.position, 0.25) : next.position.clone();
-    this.navigation.reset(position, target);
+    const base = defaultEntrancePose(first.position, second.position, this.camera.aspect);
+    this.navigation.reset(base.position, base.target);
     this.rebuildLayout();
-    this.navigation.reset(position, target);
+    const view = this.spaceTrial === 'camera'
+      ? cameraTrialPose(this.activeBoards[0].position, this.activeBoards[Math.min(1, this.activeBoards.length - 1)].position, this.camera.aspect)
+      : defaultEntrancePose(this.activeBoards[0].position, this.activeBoards[Math.min(1, this.activeBoards.length - 1)].position, this.camera.aspect);
+    this.environment.setMistFog(this.spaceTrial === 'mist');
+    this.navigation.reset(view.position, view.target);
   }
 
   command(command: Command): void { if (!this.paused) this.navigation.command(command); }
