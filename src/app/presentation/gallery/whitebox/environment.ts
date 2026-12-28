@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { MIST_TRIAL } from './space-trial';
+import { CURRENT_WATER, DEPTH_WATER, RIPPLE_WATER, type WaterTrial } from './water-trial';
 
 export type Quality = 'high' | 'standard' | 'low';
 
@@ -59,6 +60,9 @@ export class Environment {
   private rippleAge = 2;
   private rippleInitialized = false;
   private quality: Quality = 'standard';
+  private waterTrial: WaterTrial = 'current';
+  private readonly reflectorVertex: string;
+  private readonly reflectorFragment: string;
 
   constructor(private readonly scene: THREE.Scene, boards: THREE.Mesh[]) {
     scene.background = this.background;
@@ -68,16 +72,11 @@ export class Environment {
     scene.add(this.sky);
     this.floor.rotation.x = this.reflector.rotation.x = -Math.PI / 2;
     this.reflector.position.y = 0.001;
-    // Reflector の既定の overlay 合成は明るい床で反射が消えるため、床色と反射画像を混ぜる。
     const reflectorMaterial = this.reflector.material as THREE.ShaderMaterial;
-    reflectorMaterial.fragmentShader = reflectorMaterial.fragmentShader.replace(
-      'vec4 base = texture2DProj( tDiffuse, vUv );',
-      'vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.x += (sin(y * 180.0) * 0.0045 + sin(y * 351.0) * 0.002) * vUv.w; waveUv.y += sin(y * 145.0) * 0.002 * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(0.0015 * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(0.0015 * vUv.w, 0.0, 0.0, 0.0))) / 4.0;',
-    ).replace('blendOverlay( base.rgb, color )', 'mix( color * vec3(0.95, 0.98, 1.0), base.rgb, 0.40 ) + vec3(0.013) * smoothstep(0.80, 1.0, sin(gl_FragCoord.y * 0.18 + sin(gl_FragCoord.y * 0.025) * 1.4 + sin(gl_FragCoord.x * 0.012) * 0.6))');
-    this.floorMaterial.onBeforeCompile = shader => {
-      shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 waterWorld;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nwaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 waterWorld;').replace('#include <color_fragment>', '#include <color_fragment>\nfloat waterDistance = clamp(distance(cameraPosition.xz, waterWorld.xz) / 65.0, 0.0, 1.0); float glint = smoothstep(0.80, 1.0, sin(gl_FragCoord.y * 0.18 + sin(gl_FragCoord.y * 0.025) * 1.4 + sin(gl_FragCoord.x * 0.012) * 0.6)); diffuseColor.rgb *= mix(vec3(0.92, 0.96, 0.98), vec3(1.0), waterDistance); diffuseColor.rgb += vec3(0.013) * glint * (1.0 - waterDistance);');
-    };
+    this.reflectorVertex = reflectorMaterial.vertexShader;
+    this.reflectorFragment = reflectorMaterial.fragmentShader;
+    this.floorMaterial.customProgramCacheKey = () => `floor-${this.waterTrial}`;
+    this.floorMaterial.onBeforeCompile = shader => this.patchFloor(shader);
     // 床の範囲だけに鏡像を描き、実際の板による深度遮蔽は維持する。
     this.floorMaterial.stencilWrite = true;
     this.floorMaterial.stencilRef = 1;
@@ -109,12 +108,7 @@ export class Environment {
     const shadowCanvas = document.createElement('canvas');
     shadowCanvas.width = shadowCanvas.height = 128;
     const shadowContext = shadowCanvas.getContext('2d')!;
-    const gradient = shadowContext.createRadialGradient(64, 64, 0, 64, 64, 64);
-    gradient.addColorStop(0, 'rgba(68,88,100,.48)');
-    gradient.addColorStop(0.45, 'rgba(68,88,100,.18)');
-    gradient.addColorStop(1, 'rgba(80,100,110,0)');
-    shadowContext.fillStyle = gradient;
-    shadowContext.fillRect(0, 0, 128, 128);
+    this.paintShadow(shadowContext, 'current');
     this.shadowTexture = new THREE.CanvasTexture(shadowCanvas);
     this.shadowMaterial = new THREE.MeshBasicMaterial({ map: this.shadowTexture, transparent: true, depthWrite: false, opacity: 0.7 });
     scene.add(this.particles, this.nearParticles, this.mirrored);
@@ -130,19 +124,8 @@ export class Environment {
       this.shadows.push(shadow);
       const source = board.material as THREE.MeshBasicMaterial;
       const material = new THREE.MeshBasicMaterial({ map: source.map, side: THREE.DoubleSide, transparent: true, opacity: 0.26, depthWrite: false });
-      material.onBeforeCompile = shader => {
-        shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
-          #ifdef USE_MAP
-            vec2 waterUv = vMapUv;
-            waterUv.x += sin(waterUv.y * 140.0 + sin(waterUv.y * 17.0)) * 0.024 + sin(waterUv.y * 337.0) * 0.008;
-            waterUv.y = (waterUv.y - 0.5) * 0.84 + 0.5 + sin(waterUv.y * 165.0) * 0.004;
-            vec4 sampledDiffuseColor = (texture2D(map, clamp(waterUv, 0.0, 1.0)) * 2.0 + texture2D(map, clamp(waterUv + vec2(0.002, 0.0), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(0.002, 0.0), 0.0, 1.0))) / 4.0;
-            float feather = smoothstep(0.0, 0.04, vMapUv.x) * smoothstep(0.0, 0.04, 1.0 - vMapUv.x) * smoothstep(0.0, 0.08, vMapUv.y) * smoothstep(0.0, 0.06, 1.0 - vMapUv.y);
-            float bands = mix(0.62, 1.0, smoothstep(-0.45, 0.75, sin(vMapUv.y * 230.0 + sin(vMapUv.x * 11.0))));
-            sampledDiffuseColor.a *= feather * bands;
-            diffuseColor *= sampledDiffuseColor;
-          #endif`);
-      };
+      material.customProgramCacheKey = () => `mirror-${this.waterTrial}`;
+      material.onBeforeCompile = shader => this.patchMirror(shader);
       material.stencilWrite = true;
       material.stencilRef = 1;
       material.stencilFunc = THREE.EqualStencilFunc;
@@ -152,6 +135,97 @@ export class Environment {
       this.mirrored.add(mirror);
     });
     this.setQuality('standard');
+    this.setWaterTrial('current');
+  }
+
+  setWaterTrial(trial: WaterTrial): void {
+    this.waterTrial = trial;
+    this.applyReflectorTrial();
+    this.floorMaterial.needsUpdate = true;
+    this.mirrorMaterials.forEach(material => { material.needsUpdate = true; });
+    const shadowCanvas = this.shadowTexture.image as HTMLCanvasElement;
+    const shadowContext = shadowCanvas.getContext('2d');
+    if (shadowContext) {
+      this.paintShadow(shadowContext, trial);
+      this.shadowTexture.needsUpdate = true;
+    }
+    this.shadowMaterial.opacity = trial === 'depth' ? DEPTH_WATER.shadowOpacity : CURRENT_WATER.shadowOpacity;
+    const scaleY = trial === 'depth' ? DEPTH_WATER.shadowScaleY : CURRENT_WATER.shadowScaleY;
+    this.shadows.forEach(shadow => shadow.scale.setY(scaleY));
+  }
+
+  getWaterTrial(): WaterTrial { return this.waterTrial; }
+
+  private applyReflectorTrial(): void {
+    const material = this.reflector.material as THREE.ShaderMaterial;
+    const wave = this.waterTrial === 'ripple' ? RIPPLE_WATER : CURRENT_WATER;
+    const glintFreq = this.waterTrial === 'ripple' ? RIPPLE_WATER.glintFreq : CURRENT_WATER.glintFreq;
+    const glintStrength = this.waterTrial === 'depth' ? DEPTH_WATER.glintStrength : CURRENT_WATER.glintStrength;
+    const horizontal = this.waterTrial === 'ripple';
+    const waveLine = horizontal
+      ? `vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.y += (sin(y * ${wave.highFreqA}.0) * ${wave.highAmpY} + sin(y * ${wave.highFreqB}.0) * ${RIPPLE_WATER.highAmpB}) * vUv.w; waveUv.x += sin(y * ${wave.highFreqY}.0) * ${wave.highAmpA} * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${wave.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${wave.highBlur} * vUv.w, 0.0, 0.0, 0.0))) / 4.0;`
+      : `vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.x += (sin(y * ${CURRENT_WATER.highFreqA}.0) * ${CURRENT_WATER.highAmpA} + sin(y * ${CURRENT_WATER.highFreqB}.0) * ${CURRENT_WATER.highAmpB}) * vUv.w; waveUv.y += sin(y * ${CURRENT_WATER.highFreqY}.0) * ${CURRENT_WATER.highAmpY} * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${CURRENT_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${CURRENT_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0))) / 4.0;`;
+    const glint = `vec3( ${glintStrength} ) * smoothstep(0.80, 1.0, sin(gl_FragCoord.y * ${glintFreq} + sin(gl_FragCoord.y * 0.025) * 1.4 + sin(gl_FragCoord.x * 0.012) * 0.6))`;
+    let vertex = this.reflectorVertex;
+    let blend = `mix( color * vec3(0.95, 0.98, 1.0), base.rgb, ${CURRENT_WATER.highMix.toFixed(2)} ) + ${glint}`;
+    if (this.waterTrial === 'depth') {
+      vertex = vertex.replace('varying vec4 vUv;', 'varying vec4 vUv;\n\t\tvarying vec3 waterWorld;').replace('vUv = textureMatrix * vec4( position, 1.0 );', 'vUv = textureMatrix * vec4( position, 1.0 );\n\t\t\twaterWorld = ( modelMatrix * vec4( position, 1.0 ) ).xyz;');
+      blend = `mix( mix( color * vec3(${DEPTH_WATER.floorNear.join(', ')}), color * vec3(0.95, 0.98, 1.0), smoothstep(0.18, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${DEPTH_WATER.fadeDistance.toFixed(1)}, 0.0, 1.0)) ), base.rgb, mix(${DEPTH_WATER.highMixNear.toFixed(2)}, ${DEPTH_WATER.highMixFar.toFixed(2)}, smoothstep(0.12, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${DEPTH_WATER.fadeDistance.toFixed(1)}, 0.0, 1.0))) ) + ${glint}`;
+    }
+    let fragment = this.reflectorFragment.replace('vec4 base = texture2DProj( tDiffuse, vUv );', waveLine).replace('blendOverlay( base.rgb, color )', blend);
+    if (this.waterTrial === 'depth') fragment = fragment.replace('varying vec4 vUv;', 'varying vec4 vUv;\n\t\tvarying vec3 waterWorld;');
+    material.vertexShader = vertex;
+    material.fragmentShader = fragment;
+    material.needsUpdate = true;
+  }
+
+  private patchFloor(shader: THREE.WebGLProgramParametersWithUniforms): void {
+    const glintFreq = this.waterTrial === 'ripple' ? RIPPLE_WATER.glintFreq : CURRENT_WATER.glintFreq;
+    const glintStrength = this.waterTrial === 'depth' ? DEPTH_WATER.glintStrength : CURRENT_WATER.glintStrength;
+    const fade = this.waterTrial === 'depth' ? DEPTH_WATER.fadeDistance : CURRENT_WATER.floorFade;
+    const near = this.waterTrial === 'depth' ? `vec3(${DEPTH_WATER.floorNear.join(', ')})` : 'vec3(0.92, 0.96, 0.98)';
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 waterWorld;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nwaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 waterWorld;').replace('#include <color_fragment>', `#include <color_fragment>\nfloat waterDistance = clamp(distance(cameraPosition.xz, waterWorld.xz) / ${fade.toFixed(1)}, 0.0, 1.0); float glint = smoothstep(0.80, 1.0, sin(gl_FragCoord.y * ${glintFreq} + sin(gl_FragCoord.y * 0.025) * 1.4 + sin(gl_FragCoord.x * 0.012) * 0.6)); diffuseColor.rgb *= mix(${near}, vec3(1.0), waterDistance); diffuseColor.rgb += vec3(${glintStrength}) * glint * (1.0 - waterDistance);`);
+  }
+
+  private patchMirror(shader: THREE.WebGLProgramParametersWithUniforms): void {
+    const wave = this.waterTrial === 'ripple' ? RIPPLE_WATER : CURRENT_WATER;
+    const blur = this.waterTrial === 'ripple' ? 0.0008 : 0.002;
+    const fade = this.waterTrial === 'depth'
+      ? `float mirrorDistance = clamp(distance(cameraPosition.xz, waterMirrorWorld.xz) / ${DEPTH_WATER.fadeDistance.toFixed(1)}, 0.0, 1.0); sampledDiffuseColor.a *= mix(${(DEPTH_WATER.mirrorOpacityNear / CURRENT_WATER.mirrorOpacity).toFixed(3)}, ${(DEPTH_WATER.mirrorOpacityFar / CURRENT_WATER.mirrorOpacity).toFixed(3)}, smoothstep(0.08, 1.0, mirrorDistance));`
+      : '';
+    if (this.waterTrial === 'depth') {
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 waterMirrorWorld;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nwaterMirrorWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 waterMirrorWorld;');
+    }
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+          #ifdef USE_MAP
+            vec2 waterUv = vMapUv;
+            waterUv.x += sin(waterUv.y * ${wave.mirrorFreqA}.0 + sin(waterUv.y * 17.0)) * ${wave.mirrorAmpA} + sin(waterUv.y * ${wave.mirrorFreqB}.0) * ${wave.mirrorAmpB};
+            waterUv.y = (waterUv.y - 0.5) * 0.84 + 0.5 + sin(waterUv.y * ${wave.mirrorFreqY}.0) * ${wave.mirrorAmpY};
+            vec4 sampledDiffuseColor = (texture2D(map, clamp(waterUv, 0.0, 1.0)) * 2.0 + texture2D(map, clamp(waterUv + vec2(${blur}, 0.0), 0.0, 1.0)) + texture2D(map, clamp(waterUv - vec2(${blur}, 0.0), 0.0, 1.0))) / 4.0;
+            float feather = smoothstep(0.0, 0.04, vMapUv.x) * smoothstep(0.0, 0.04, 1.0 - vMapUv.x) * smoothstep(0.0, 0.08, vMapUv.y) * smoothstep(0.0, 0.06, 1.0 - vMapUv.y);
+            float bands = mix(0.62, 1.0, smoothstep(-0.45, 0.75, sin(vMapUv.y * 230.0 + sin(vMapUv.x * 11.0))));
+            sampledDiffuseColor.a *= feather * bands;
+            ${fade}
+            diffuseColor *= sampledDiffuseColor;
+          #endif`);
+  }
+
+  private paintShadow(context: CanvasRenderingContext2D, trial: WaterTrial): void {
+    context.clearRect(0, 0, 128, 128);
+    const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64);
+    if (trial === 'depth') {
+      gradient.addColorStop(0, 'rgba(78,98,110,.26)');
+      gradient.addColorStop(0.55, 'rgba(78,98,110,.08)');
+      gradient.addColorStop(1, 'rgba(80,100,110,0)');
+    } else {
+      gradient.addColorStop(0, 'rgba(68,88,100,.48)');
+      gradient.addColorStop(0.45, 'rgba(68,88,100,.18)');
+      gradient.addColorStop(1, 'rgba(80,100,110,0)');
+    }
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 128, 128);
   }
 
   setMistFog(enabled: boolean): void {
