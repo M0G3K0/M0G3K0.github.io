@@ -2,11 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { WORKS } from '../../../domain/works/works';
 import {
   artworkAssetPath,
+  artworkAssetUrl,
   chooseLod,
+  chooseMovieLod,
   estimateLodBytes,
+  isUsableMoviePoster,
   lodManifestWorks,
+  moviePosterCandidates,
   neededLod,
+  nextMoviePosterFallback,
+  originalLongSide,
   parseLodTrial,
+  posterUrl,
   projectedLongSidePx,
   rgbaMipBytes,
 } from './artwork-lod';
@@ -61,6 +68,10 @@ describe('artwork lod', () => {
     expect(artworkAssetPath(illust, 512)).toBe('img/lod/512/rin01.jpg');
     expect(artworkAssetPath(illust, 'original')).toBe('img/rin01.jpg');
     expect(artworkAssetPath(movie, 512)).toBeNull();
+    expect(artworkAssetUrl(movie, 512, 'https://example.test/')).toContain('mqdefault.jpg');
+    expect(artworkAssetUrl(movie, 'original', 'https://example.test/')).toContain('maxresdefault.jpg');
+    expect(originalLongSide(movie)).toBe(1280);
+    expect(posterUrl(movie.youtubeId!, 'high')).toContain('maxresdefault.jpg');
     expect(lodManifestWorks()).toHaveLength(WORKS.filter(work => work.image).length);
     lodManifestWorks().forEach(entry => {
       expect(entry.original.colorSpace).toBe('srgb');
@@ -91,6 +102,29 @@ describe('artwork lod', () => {
     expect(artworkAssetPath(extra, 512)).toBe('img/new-work.jpg');
     expect(estimateLodBytes(extra, 'original')).toBe(0);
     expect(estimateLodBytes(extra, 'original', { width: 800, height: 600 })).toBe(rgbaMipBytes(800, 600));
+  });
+
+  it('keeps distant movie posters light and upgrades focused or close posters', () => {
+    expect(chooseMovieLod({
+      trial: 'baseline', projectedPx: 80, current: 512, focused: false, now: 0, lastChangeAt: 0,
+    })).toBe(512);
+    expect(chooseMovieLod({
+      trial: 'baseline', projectedPx: 80, current: 512, focused: true, now: 0, lastChangeAt: 0,
+    })).toBe('original');
+    expect(chooseMovieLod({
+      trial: '512', projectedPx: 900, current: 512, focused: true, now: 0, lastChangeAt: 0,
+    })).toBe(512);
+    expect(moviePosterCandidates('abc123', 'high')).toEqual([
+      'https://i.ytimg.com/vi/abc123/maxresdefault.jpg',
+      'https://i.ytimg.com/vi/abc123/hq720.jpg',
+      'https://i.ytimg.com/vi/abc123/mqdefault.jpg',
+    ]);
+    expect(isUsableMoviePoster(1280, 720, 'maxresdefault.jpg')).toBe(true);
+    expect(isUsableMoviePoster(480, 360, 'hqdefault.jpg')).toBe(false);
+    expect(isUsableMoviePoster(120, 90, 'maxresdefault.jpg')).toBe(false);
+    expect(isUsableMoviePoster(320, 180, 'mqdefault.jpg')).toBe(true);
+    expect(nextMoviePosterFallback('https://i.ytimg.com/vi/abc123/maxresdefault.jpg')).toBe('https://i.ytimg.com/vi/abc123/hq720.jpg');
+    expect(nextMoviePosterFallback('https://i.ytimg.com/vi/abc123/hq720.jpg')).toBe('https://i.ytimg.com/vi/abc123/mqdefault.jpg');
   });
 
   it('grows projected size with viewport, DPR, and closeness', () => {

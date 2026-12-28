@@ -4,8 +4,12 @@ import {
   LOD_MEMORY,
   artworkAssetUrl,
   chooseLod,
+  chooseMovieLod,
   estimateLodBytes,
+  isUsableMoviePoster,
   lodRank,
+  moviePosterCandidates,
+  moviePosterQualityForLod,
   originalLongSide,
   projectedLongSidePx,
   type LodLevel,
@@ -50,6 +54,7 @@ interface Slot {
   disposed: boolean;
   ready: boolean;
   loadedSize?: { width: number; height: number };
+  appliedUrl?: string;
   failedLevel: LodLevel | null;
   retryAt: number;
   budgetHold: boolean;
@@ -121,6 +126,10 @@ export class ArtworkTextureManager {
   }
 
   private initialLodFor(work: Work): LodLevel {
+    if (work.type === 'movie') {
+      if (this.trial === '1024' || this.trial === 'original') return 'original';
+      return 512;
+    }
     const initial = this.initialLod();
     if (initial === 'original') return 'original';
     return originalLongSide(work) <= initial ? 'original' : initial;
@@ -133,7 +142,7 @@ export class ArtworkTextureManager {
       workIndex,
       ratio,
       texture,
-      lod: this.initialLod(),
+      lod: this.initialLodFor(this.works[workIndex]),
       pending: null,
       generation: 0,
       lastChangeAt: 0,
@@ -168,15 +177,24 @@ export class ArtworkTextureManager {
       slot.projectedPx = projectedLongSidePx(size.width, size.height, distance, camera.fov, options.viewportHeight, options.pixelRatio);
       const work = this.works[slot.workIndex];
       const focused = index === options.selected;
-      let wanted = chooseLod({
-        trial: this.trial,
-        projectedPx: slot.projectedPx,
-        originalLong: originalLongSide(work, slot.loadedSize),
-        current: slot.lod,
-        focused,
-        now: options.now,
-        lastChangeAt: slot.lastChangeAt,
-      });
+      let wanted = work.type === 'movie'
+        ? chooseMovieLod({
+          trial: this.trial,
+          projectedPx: slot.projectedPx,
+          current: slot.lod,
+          focused,
+          now: options.now,
+          lastChangeAt: slot.lastChangeAt,
+        })
+        : chooseLod({
+          trial: this.trial,
+          projectedPx: slot.projectedPx,
+          originalLong: originalLongSide(work, slot.loadedSize),
+          current: slot.lod,
+          focused,
+          now: options.now,
+          lastChangeAt: slot.lastChangeAt,
+        });
       if (focused) slot.budgetHold = false;
       if (slot.budgetHold && !focused && this.trial === 'adaptive') wanted = 512;
       this.syncWanted(slot, wanted, options.now);
@@ -276,7 +294,7 @@ export class ArtworkTextureManager {
     slot.pending = level;
     const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
     this.loads.requests += 1;
-    this.loadImage(url).then(image => {
+    this.loadArtwork(work, level, url).then(image => {
       const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - started;
       if (this.disposed || slot.disposed || generation !== slot.generation) {
         this.loads.ignored += 1;
@@ -301,6 +319,23 @@ export class ArtworkTextureManager {
       slot.pending = null;
       this.trimCache();
     });
+  }
+
+  private async loadArtwork(work: Work, level: LodLevel, url: string): Promise<HTMLImageElement> {
+    if (work.type !== 'movie' || !work.youtubeId) return this.loadImage(url);
+    const quality = moviePosterQualityForLod(level);
+    let lastError: unknown;
+    for (const candidate of moviePosterCandidates(work.youtubeId, quality)) {
+      try {
+        const image = await this.loadImage(candidate);
+        const size = imageSize(image);
+        const file = candidate.slice(candidate.lastIndexOf('/') + 1);
+        if (isUsableMoviePoster(size.width, size.height, file)) return image;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError ?? new Error(`movie poster failed: ${url}`);
   }
 
   private loadImage(url: string): Promise<HTMLImageElement> {
@@ -336,8 +371,14 @@ export class ArtworkTextureManager {
     this.slots.forEach(slot => {
       if (slot.disposed) return;
       const work = this.works[slot.workIndex];
-      urls.add(artworkAssetUrl(work, slot.lod, this.baseURI));
-      if (slot.pending) urls.add(artworkAssetUrl(work, slot.pending, this.baseURI));
+      urls.add(slot.appliedUrl ?? artworkAssetUrl(work, slot.lod, this.baseURI));
+      if (slot.pending) {
+        if (work.type === 'movie' && work.youtubeId) {
+          moviePosterCandidates(work.youtubeId, moviePosterQualityForLod(slot.pending)).forEach(url => urls.add(url));
+        } else {
+          urls.add(artworkAssetUrl(work, slot.pending, this.baseURI));
+        }
+      }
     });
     return urls;
   }
@@ -374,6 +415,7 @@ export class ArtworkTextureManager {
     slot.ready = true;
     slot.lastChangeAt = this.clock;
     slot.loadedSize = imageSize(image);
+    slot.appliedUrl = image instanceof HTMLImageElement ? image.src : undefined;
   }
 
   private reservedLevel(slot: Slot): LodLevel {
@@ -411,15 +453,24 @@ export class ArtworkTextureManager {
       if (reserved > LOD_MEMORY.adaptiveBudgetBytes) break;
       const slot = item.slot!;
       const work = this.works[slot.workIndex];
-      const wanted = chooseLod({
-        trial: this.trial,
-        projectedPx: slot.projectedPx,
-        originalLong: originalLongSide(work, slot.loadedSize),
-        current: slot.lod,
-        focused: false,
-        now: this.clock,
-        lastChangeAt: slot.lastChangeAt,
-      });
+      const wanted = work.type === 'movie'
+        ? chooseMovieLod({
+          trial: this.trial,
+          projectedPx: slot.projectedPx,
+          current: slot.lod,
+          focused: false,
+          now: this.clock,
+          lastChangeAt: slot.lastChangeAt,
+        })
+        : chooseLod({
+          trial: this.trial,
+          projectedPx: slot.projectedPx,
+          originalLong: originalLongSide(work, slot.loadedSize),
+          current: slot.lod,
+          focused: false,
+          now: this.clock,
+          lastChangeAt: slot.lastChangeAt,
+        });
       if (lodRank(wanted) <= lodRank(this.reservedLevel(slot))) {
         slot.budgetHold = false;
         continue;
