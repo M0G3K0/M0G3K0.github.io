@@ -47,13 +47,13 @@ PC 1265×720 Standard の投影長辺は、入口の手前作品で約 250px、�
 
 3 件目以降は Puppeteer の protocol timeout で中断。High/Standard/Low、adaptive、スマホ幅の 30 秒値は未取得。
 
-UI 確認スクショでは、adaptive のフォーカス、NEXT、解除、ツアー開始、512 固定、adaptive 復帰で作品面が残った。2D ギャラリーとライトボックスの操作確認は未完了。
+UI 確認では、adaptive のフォーカス、NEXT、PREV、解除、ツアー開始、baseline / 512 / adaptive の切替で作品面が残った。ABOUT から現行 2D ギャラリーへ移り、作品一覧と既存ライトボックスの開閉も確認した。動画は再生していない。3D の ZOOM 原本表示は未確認。
 
 ## 未確認
 
 - 物理 PC / スマホでの 30 秒計測と暫定 FPS 目標
 - High/Standard/Low × 探索/フォーカス × PC/スマホ幅 × baseline/adaptive の残り計測
 - 連続 NEXT/PREV 中の失敗ロード、dispose race の実ブラウザ再現（単体テストでは確認）
-- 2D ギャラリー、自前ライトボックス、ZOOM 原本表示
+- 3D フォーカス中の ZOOM 原本表示
 - 作品数 17/30 でのキャッシュ上限
 - 採用する LOD 規則とメモリ上限
