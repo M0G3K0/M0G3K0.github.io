@@ -225,8 +225,8 @@ export const FLOOR_WASH = {
 } as const;
 
 export function parseWaterLook(debug: boolean, value: string | null): WaterLook {
-  if (debug && (value === 'ghost' || value === 'melt' || value === 'soft' || value === 'contact')) return value;
-  return 'wash';
+  if (debug && (value === 'ghost' || value === 'melt' || value === 'soft' || value === 'wash')) return value;
+  return 'contact';
 }
 
 export function parseWalkRippleTrial(debug: boolean, value: string | null): WalkRippleTrial {

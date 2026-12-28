@@ -46,9 +46,9 @@ describe('water trial', () => {
     expect(parseWaterMotion(false, 'drift')).toBe('still');
     expect(parseWaterMotion(true, null)).toBe('still');
     expect(parseWaterMotion(true, 'drift')).toBe('drift');
-    expect(parseWaterLook(false, 'ghost')).toBe('wash');
-    expect(parseWaterLook(false, 'contact')).toBe('wash');
-    expect(parseWaterLook(true, null)).toBe('wash');
+    expect(parseWaterLook(false, 'ghost')).toBe('contact');
+    expect(parseWaterLook(false, 'wash')).toBe('contact');
+    expect(parseWaterLook(true, null)).toBe('contact');
     for (const look of ['ghost', 'melt', 'soft', 'wash', 'contact']) expect(parseWaterLook(true, look)).toBe(look);
     expect(parseDustTrial(false, 'current')).toBe('off');
     expect(parseDustTrial(true, null)).toBe('off');
