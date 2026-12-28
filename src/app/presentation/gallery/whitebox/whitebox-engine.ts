@@ -168,6 +168,7 @@ export class WhiteboxEngine {
     const index = typeof board?.userData['workIndex'] === 'number' ? board.userData['workIndex'] as number : -1;
     if (index < 0) return null;
     const image = (board?.material as THREE.MeshBasicMaterial).map?.image;
+    // 3D ZOOM は表示中 LOD ではなく原本を使う。
     return image instanceof HTMLCanvasElement ? image.toDataURL() : imageUrl(index);
   }
 
@@ -226,6 +227,10 @@ export class WhiteboxEngine {
   getLodSnapshot(): ArtworkLodSnapshot { return this.artworkTextures.snapshot(this.activeBoards, this.selected); }
   startPerfMeasure(durationMs = 30000): Promise<PerfSnapshot> {
     return this.perfMeter.start(durationMs).then(result => { this.lastPerf = result; return result; });
+  }
+  cancelPerfMeasure(reason = 'cancelled'): void {
+    const result = this.perfMeter.cancel(reason);
+    if (result) this.lastPerf = result;
   }
   getPerfSnapshot(): PerfSnapshot { return this.lastPerf ?? this.perfMeter.snapshot(); }
 
@@ -441,6 +446,7 @@ export class WhiteboxEngine {
 
   dispose(): void {
     this.renderer.setAnimationLoop(null);
+    this.cancelPerfMeasure('disposed');
     this.observer.disconnect();
     this.input.dispose();
     this.environment.dispose();

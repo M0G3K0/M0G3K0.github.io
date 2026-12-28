@@ -33,13 +33,58 @@ describe('perf meter', () => {
       now += 16;
       const result = meter.sample({ now, hidden: false, drawCalls: 20, textures: 8 });
       if (result && !result.running) {
+        expect(result.failed).toBe(false);
         expect(result.foregroundMs).toBeGreaterThanOrEqual(30000);
+        expect(result.wallMs).toBeGreaterThanOrEqual(result.foregroundMs);
         expect(result.drawCalls).toBe(20);
         expect(result.textures).toBe(8);
-        await expect(done).resolves.toMatchObject({ running: false, textures: 8 });
+        await expect(done).resolves.toMatchObject({ running: false, failed: false, textures: 8 });
         return;
       }
     }
     throw new Error('計測が完了しませんでした');
+  });
+
+  it('keeps a visible 1.2s stall in the sample, foreground total, and p95', async () => {
+    const meter = new PerfMeter();
+    const done = meter.start(30000);
+    let now = 0;
+    meter.sample({ now, hidden: false, drawCalls: 8, textures: 3 });
+    now += 16;
+    meter.sample({ now, hidden: false, drawCalls: 8, textures: 3 });
+    now += 1200;
+    meter.sample({ now, hidden: false, drawCalls: 9, textures: 3 });
+    const mid = meter.snapshot();
+    expect(mid.stallFrames).toBe(1);
+    expect(mid.stallMs).toBe(1200);
+    expect(mid.frames).toBe(2);
+    expect(mid.p95FrameMs).toBe(1200);
+    expect(mid.foregroundMs).toBe(1216);
+
+    while (meter.snapshot().running) {
+      now += 16;
+      const result = meter.sample({ now, hidden: false, drawCalls: 9, textures: 3 });
+      if (result && !result.running) {
+        expect(result.stallFrames).toBe(1);
+        expect(result.p95FrameMs).toBeGreaterThanOrEqual(16);
+        expect(result.failed).toBe(false);
+        await expect(done).resolves.toMatchObject({ stallFrames: 1, failed: false });
+        return;
+      }
+    }
+    throw new Error('stall を含む計測が完了しませんでした');
+  });
+
+  it('settles the previous promise on restart, cancel, and does not leave it pending', async () => {
+    const meter = new PerfMeter();
+    const first = meter.start(30000);
+    meter.sample({ now: 0, hidden: false, drawCalls: 1, textures: 1 });
+    const second = meter.start(30000);
+    await expect(first).resolves.toMatchObject({ failed: true, failReason: 'restarted', running: false });
+    meter.sample({ now: 10, hidden: false, drawCalls: 1, textures: 1 });
+    const cancelled = meter.cancel('disposed');
+    expect(cancelled?.failed).toBe(true);
+    expect(cancelled?.failReason).toBe('disposed');
+    await expect(second).resolves.toMatchObject({ failed: true, failReason: 'disposed' });
   });
 });

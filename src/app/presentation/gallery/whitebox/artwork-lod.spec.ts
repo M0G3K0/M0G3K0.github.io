@@ -84,6 +84,13 @@ describe('artwork lod', () => {
     expect(estimateLodBytes(WORKS[0], 512)).toBe(rgbaMipBytes(512, 356));
   });
 
+  it('falls back to the original path and loaded size when a work is not in the manifest', () => {
+    const extra = { type: 'illust' as const, image: 'img/new-work.jpg', caption: '追加' };
+    expect(artworkAssetPath(extra, 512)).toBe('img/new-work.jpg');
+    expect(estimateLodBytes(extra, 'original')).toBe(0);
+    expect(estimateLodBytes(extra, 'original', { width: 800, height: 600 })).toBe(rgbaMipBytes(800, 600));
+  });
+
   it('grows projected size with viewport, DPR, and closeness', () => {
     const far = projectedLongSidePx(2.88, 2, 12, 54, 720, 1);
     const near = projectedLongSidePx(2.88, 2, 4, 54, 720, 1);

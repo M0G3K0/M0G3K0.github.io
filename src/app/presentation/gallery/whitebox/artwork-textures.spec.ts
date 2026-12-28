@@ -91,6 +91,58 @@ describe('artwork textures', () => {
     manager.dispose();
   });
 
+  it('cancels a pending original after focus is released before it arrives', async () => {
+    const { loader, pending } = deferredLoader();
+    const manager = new ArtworkTextureManager(WORKS, 'adaptive', 'https://example.test/', loader);
+    const texture = manager.createTexture(0, 2360 / 1640);
+    pending[0].resolve(fakeImage(pending[0].url));
+    await flush();
+    const camera = new THREE.PerspectiveCamera(54, 1.5, 0.1, 800);
+    camera.position.set(0, 1.65, 5);
+    const board = boardWith(texture, 0, -8);
+    manager.update({ camera, boards: [board], selected: 0, viewportHeight: 720, pixelRatio: 1, now: 100 });
+    const original = pending.find(item => item.url.includes('img/rin01.jpg') && !item.url.includes('/lod/'));
+    expect(original).toBeTruthy();
+    manager.update({ camera, boards: [board], selected: -1, viewportHeight: 720, pixelRatio: 1, now: 160 });
+    original!.resolve(fakeImage(original!.url));
+    await flush();
+    expect((texture.image as HTMLImageElement).src).toContain('img/lod/512/rin01.jpg');
+    expect(manager.loads.ignored).toBeGreaterThan(0);
+    manager.dispose();
+  });
+
+  it('does not restore the cache after dispose, and keeps the last good image after a later failure', async () => {
+    const { loader, pending } = deferredLoader();
+    const manager = new ArtworkTextureManager(WORKS, 'adaptive', 'https://example.test/', loader);
+    const texture = manager.createTexture(0, 2360 / 1640);
+    pending[0].resolve(fakeImage(pending[0].url));
+    await flush();
+    const kept = (texture.image as HTMLImageElement).src;
+    const camera = new THREE.PerspectiveCamera(54, 1.5, 0.1, 800);
+    camera.position.set(0, 1.65, 5);
+    manager.update({
+      camera, boards: [boardWith(texture, 0, 3.2)], selected: 0, viewportHeight: 720, pixelRatio: 1.5, now: 50,
+    });
+    const upgrade = pending[pending.length - 1];
+    upgrade.reject(new Error('network'));
+    await flush();
+    expect((texture.image as HTMLImageElement).src).toBe(kept);
+    const requestsAfterFail = manager.loads.requests;
+    manager.update({
+      camera, boards: [boardWith(texture, 0, 3.2)], selected: 0, viewportHeight: 720, pixelRatio: 1.5, now: 80,
+    });
+    expect(manager.loads.requests).toBe(requestsAfterFail);
+
+    const late = new ArtworkTextureManager(WORKS, 'baseline', 'https://example.test/', loader);
+    late.createTexture(1, 1);
+    const inflight = pending[pending.length - 1];
+    late.dispose();
+    inflight.resolve(fakeImage(inflight.url));
+    await flush();
+    expect(late.snapshot([], -1).cacheEntries).toBe(0);
+    manager.dispose();
+  });
+
   it('does not fetch movie or music, only the existing poster url', async () => {
     const urls: string[] = [];
     const movieIndex = WORKS.findIndex(work => work.type === 'movie');

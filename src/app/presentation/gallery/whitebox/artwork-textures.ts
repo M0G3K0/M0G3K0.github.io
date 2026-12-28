@@ -27,6 +27,7 @@ export interface ArtworkLodSnapshot {
   slots: { workIndex: number; lod: LodLevel; pending: LodLevel | null; projectedPx: number; focused: boolean }[];
   estimatedBytes: number;
   cacheEntries: number;
+  cacheBytes: number;
   loads: ArtworkLoadStats;
 }
 
@@ -47,6 +48,10 @@ interface Slot {
   projectedPx: number;
   disposed: boolean;
   ready: boolean;
+  loadedSize?: { width: number; height: number };
+  failedLevel: LodLevel | null;
+  retryAt: number;
+  budgetHold: boolean;
 }
 
 export type ImageLoader = (url: string) => Promise<HTMLImageElement>;
@@ -77,6 +82,11 @@ function fallbackImage(work: Work, ratio: number): HTMLCanvasElement {
   return canvas;
 }
 
+function imageSize(image: HTMLImageElement | HTMLCanvasElement): { width: number; height: number } {
+  if (image instanceof HTMLCanvasElement) return { width: image.width, height: image.height };
+  return { width: image.naturalWidth || image.width, height: image.naturalHeight || image.height };
+}
+
 export class ArtworkTextureManager {
   private readonly slots: Slot[] = [];
   private readonly cache = new Map<string, CacheEntry>();
@@ -98,9 +108,11 @@ export class ArtworkTextureManager {
     this.trial = trial;
     this.slots.forEach(slot => {
       if (slot.disposed) return;
+      slot.failedLevel = null;
+      slot.retryAt = 0;
+      slot.budgetHold = false;
       if (trial === 'adaptive') {
-        slot.generation += 1;
-        slot.pending = null;
+        this.cancelPending(slot);
         return;
       }
       this.request(slot, this.initialLodFor(this.works[slot.workIndex]));
@@ -127,6 +139,9 @@ export class ArtworkTextureManager {
       projectedPx: 0,
       disposed: false,
       ready: false,
+      failedLevel: null,
+      retryAt: 0,
+      budgetHold: false,
     };
     this.slots.push(slot);
     this.request(slot, slot.lod);
@@ -152,16 +167,17 @@ export class ArtworkTextureManager {
       slot.projectedPx = projectedLongSidePx(size.width, size.height, distance, camera.fov, options.viewportHeight, options.pixelRatio);
       const work = this.works[slot.workIndex];
       const focused = index === options.selected;
-      const wanted = chooseLod({
+      let wanted = chooseLod({
         trial: this.trial,
         projectedPx: slot.projectedPx,
-        originalLong: originalLongSide(work),
+        originalLong: originalLongSide(work, slot.loadedSize),
         current: slot.lod,
         focused,
         now: options.now,
         lastChangeAt: slot.lastChangeAt,
       });
-      if (wanted !== slot.lod && wanted !== slot.pending) this.request(slot, wanted);
+      if (slot.budgetHold && !focused && this.trial === 'adaptive') wanted = 512;
+      this.syncWanted(slot, wanted, options.now);
     });
     this.enforceBudget(options.selected, options.boards);
   }
@@ -181,12 +197,17 @@ export class ArtworkTextureManager {
       }),
       estimatedBytes: this.estimatedBytes(),
       cacheEntries: this.cache.size,
+      cacheBytes: this.cacheBytes(),
       loads: { ...this.loads },
     };
   }
 
   estimatedBytes(): number {
-    return this.slots.reduce((sum, slot) => slot.disposed ? sum : sum + estimateLodBytes(this.works[slot.workIndex], slot.lod), 0);
+    return this.slots.reduce((sum, slot) => slot.disposed ? sum : sum + estimateLodBytes(this.works[slot.workIndex], slot.lod, slot.loadedSize), 0);
+  }
+
+  cacheBytes(): number {
+    return [...this.cache.values()].reduce((sum, entry) => sum + entry.bytes, 0);
   }
 
   disposeSlot(texture: THREE.Texture): void {
@@ -194,6 +215,7 @@ export class ArtworkTextureManager {
     if (!slot) return;
     slot.disposed = true;
     slot.generation += 1;
+    slot.pending = null;
     slot.texture.dispose();
   }
 
@@ -202,6 +224,7 @@ export class ArtworkTextureManager {
     this.slots.forEach(slot => {
       slot.disposed = true;
       slot.generation += 1;
+      slot.pending = null;
       slot.texture.dispose();
     });
     this.cache.clear();
@@ -220,6 +243,21 @@ export class ArtworkTextureManager {
     return this.slots.find(slot => slot.texture === map);
   }
 
+  private syncWanted(slot: Slot, wanted: LodLevel, now: number): void {
+    if (wanted === slot.lod) {
+      if (slot.pending && slot.pending !== wanted) this.cancelPending(slot);
+      return;
+    }
+    if (slot.pending === wanted) return;
+    if (slot.failedLevel === wanted && now < slot.retryAt) return;
+    this.request(slot, wanted);
+  }
+
+  private cancelPending(slot: Slot): void {
+    slot.generation += 1;
+    slot.pending = null;
+  }
+
   private request(slot: Slot, level: LodLevel): void {
     const work = this.works[slot.workIndex];
     const url = artworkAssetUrl(work, level, this.baseURI);
@@ -234,6 +272,8 @@ export class ArtworkTextureManager {
         return;
       }
       this.applyImage(slot, image, level);
+      slot.failedLevel = null;
+      slot.retryAt = 0;
       this.loads.completed += 1;
       this.loads.lastLoadMs = elapsed;
       this.loads.totalLoadMs += elapsed;
@@ -243,6 +283,8 @@ export class ArtworkTextureManager {
         return;
       }
       this.loads.failed += 1;
+      slot.failedLevel = level;
+      slot.retryAt = this.clock + LOD_MEMORY.failBackoffMs;
       if (!slot.ready) this.applyImage(slot, fallbackImage(work, slot.ratio), slot.lod);
       slot.pending = null;
     });
@@ -258,7 +300,7 @@ export class ArtworkTextureManager {
     if (pending) return pending;
     const task = this.loader(url).then(image => {
       this.inflight.delete(url);
-      this.remember(url, image);
+      if (!this.disposed) this.remember(url, image);
       return image;
     }).catch(error => {
       this.inflight.delete(url);
@@ -269,17 +311,18 @@ export class ArtworkTextureManager {
   }
 
   private remember(url: string, image: HTMLImageElement): void {
-    this.cache.set(url, { image, bytes: image.naturalWidth * image.naturalHeight * 4, usedAt: this.clock });
+    if (this.disposed) return;
+    const size = imageSize(image);
+    this.cache.set(url, { image, bytes: Math.max(1, size.width) * Math.max(1, size.height) * 4, usedAt: this.clock });
     this.trimCache();
   }
 
   private trimCache(): void {
-    if (this.cache.size <= LOD_MEMORY.cacheEntries) return;
     const live = new Set(this.slots.filter(slot => !slot.disposed).map(slot => slot.texture.image));
     const unused = [...this.cache.entries()]
       .filter(([, entry]) => !live.has(entry.image))
       .sort((a, b) => a[1].usedAt - b[1].usedAt);
-    while (this.cache.size > LOD_MEMORY.cacheEntries && unused.length) {
+    while (unused.length && (this.cache.size > LOD_MEMORY.cacheEntries || this.cacheBytes() > LOD_MEMORY.cacheBytes)) {
       const [url] = unused.shift()!;
       this.cache.delete(url);
     }
@@ -293,11 +336,15 @@ export class ArtworkTextureManager {
     slot.pending = null;
     slot.ready = true;
     slot.lastChangeAt = this.clock;
+    slot.loadedSize = imageSize(image);
   }
 
   private enforceBudget(selected: number, boards: THREE.Mesh[]): void {
     if (this.trial !== 'adaptive') return;
-    if (this.estimatedBytes() <= LOD_MEMORY.adaptiveBudgetBytes) return;
+    if (this.estimatedBytes() <= LOD_MEMORY.adaptiveBudgetBytes) {
+      this.slots.forEach(slot => { slot.budgetHold = false; });
+      return;
+    }
     const ranked = boards
       .map((board, index) => ({ slot: this.slotForBoard(board), index, projected: this.slotForBoard(board)?.projectedPx ?? 0 }))
       .filter(item => item.slot && !item.slot.disposed && item.index !== selected && item.slot.lod !== 512)
@@ -305,6 +352,7 @@ export class ArtworkTextureManager {
     for (const item of ranked) {
       if (this.estimatedBytes() <= LOD_MEMORY.adaptiveBudgetBytes) break;
       const slot = item.slot!;
+      slot.budgetHold = true;
       if (lodRank(slot.lod) > 0 && slot.pending !== 512) this.request(slot, 512);
     }
   }

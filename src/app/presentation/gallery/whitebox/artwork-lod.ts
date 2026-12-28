@@ -24,6 +24,8 @@ export const LOD_HYSTERESIS = {
 export const LOD_MEMORY = {
   adaptiveBudgetBytes: 72 * 1024 * 1024,
   cacheEntries: 36,
+  cacheBytes: 96 * 1024 * 1024,
+  failBackoffMs: 2000,
 } as const;
 
 export interface LodManifestWork {
@@ -46,19 +48,28 @@ export function lodRank(level: LodLevel): number {
   return level === 512 ? 0 : level === 1024 ? 1 : 2;
 }
 
-export function originalLongSide(work: Work): number {
-  if (work.type === 'movie' || !work.image) return 320;
-  const entry = MANIFEST_BY_IMAGE.get(work.image);
-  return entry ? Math.max(entry.original.width, entry.original.height) : 2048;
+export function manifestEntry(work: Work): LodManifestWork | undefined {
+  return work.image ? MANIFEST_BY_IMAGE.get(work.image) : undefined;
 }
 
-export function lodPixelSize(work: Work, level: LodLevel): { width: number; height: number } {
+export function originalLongSide(work: Work, loaded?: { width: number; height: number }): number {
+  if (work.type === 'movie' || !work.image) return 320;
+  const entry = manifestEntry(work);
+  if (entry) return Math.max(entry.original.width, entry.original.height);
+  if (loaded) return Math.max(loaded.width, loaded.height);
+  return 0;
+}
+
+export function lodPixelSize(work: Work, level: LodLevel, loaded?: { width: number; height: number }): { width: number; height: number } {
   if (work.type === 'movie' || !work.image) return { width: 320, height: 180 };
-  const entry = MANIFEST_BY_IMAGE.get(work.image);
-  if (!entry) return { width: 1024, height: 1024 };
+  const entry = manifestEntry(work);
+  if (!entry) {
+    if (loaded) return { width: loaded.width, height: loaded.height };
+    return { width: 0, height: 0 };
+  }
   if (level === 'original') return { width: entry.original.width, height: entry.original.height };
   const derived = entry.derivatives[String(level)];
-  if (!derived) return { width: entry.original.width, height: entry.original.height };
+  if (!derived || derived.reusedOriginal) return { width: entry.original.width, height: entry.original.height };
   return { width: derived.width, height: derived.height };
 }
 
@@ -75,8 +86,9 @@ export function rgbaMipBytes(width: number, height: number): number {
   return bytes;
 }
 
-export function estimateLodBytes(work: Work, level: LodLevel): number {
-  const size = lodPixelSize(work, level);
+export function estimateLodBytes(work: Work, level: LodLevel, loaded?: { width: number; height: number }): number {
+  const size = lodPixelSize(work, level, loaded);
+  if (!size.width || !size.height) return 0;
   return rgbaMipBytes(size.width, size.height);
 }
 
@@ -87,9 +99,10 @@ export function posterUrl(youtubeId: string): string {
 export function artworkAssetPath(work: Work, level: LodLevel): string | null {
   if (work.type === 'movie' || !work.image) return null;
   if (level === 'original') return work.image;
-  const entry = MANIFEST_BY_IMAGE.get(work.image);
-  const derived = entry?.derivatives[String(level)];
-  if (!derived || Math.max(entry!.original.width, entry!.original.height) <= level) return work.image;
+  const entry = manifestEntry(work);
+  if (!entry) return work.image;
+  const derived = entry.derivatives[String(level)];
+  if (!derived || derived.reusedOriginal || Math.max(entry.original.width, entry.original.height) <= level) return work.image;
   return derived.path;
 }
 
@@ -115,6 +128,7 @@ export function projectedLongSidePx(
 }
 
 export function neededLod(projectedPx: number, originalLong: number): LodLevel {
+  if (originalLong <= 0) return 'original';
   if (originalLong <= 512) return 'original';
   if (projectedPx <= 512) return 512;
   if (originalLong <= 1024) return 'original';

@@ -71,7 +71,7 @@ import type { PerfSnapshot } from './perf-meter';
             <button type="button" (click)="startMeasure()" [disabled]="measuring()">{{ measuring() ? '計測中…' : '30秒計測' }}</button>
             <button type="button" (click)="touring() ? stopTour() : startTour()">ツアー開始・停止</button><button type="button" (click)="command('previous')">前の作品</button><button type="button" (click)="command('next')">次の作品</button><button type="button" (click)="command('release')">フォーカス解除</button><span>WASD / Q・E / ドラッグ</span>
             @if (perfResult(); as perf) {
-              <div class="perf" aria-live="polite">正式計測 {{ (perf.foregroundMs / 1000).toFixed(1) }}s前景 / 平均 {{ perf.meanFps?.toFixed(1) ?? '—' }} FPS / 中央 {{ perf.medianFps?.toFixed(1) ?? '—' }} FPS / p95 {{ perf.p95FrameMs?.toFixed(1) ?? '—' }} ms / draws {{ perf.drawCalls ?? '—' }} / textures {{ perf.textures ?? '—' }}（個数） / 除外 hidden {{ perf.excludedHidden }} resume {{ perf.excludedResume }}。画像容量は概算。</div>
+              <div class="perf" aria-live="polite">{{ perf.failed ? '計測失敗: ' + (perf.failReason ?? 'unknown') : '正式計測' }} {{ (perf.foregroundMs / 1000).toFixed(1) }}s前景 / wall {{ (perf.wallMs / 1000).toFixed(1) }}s / 平均 {{ perf.meanFps?.toFixed(1) ?? '—' }} FPS / 中央 {{ perf.medianFps?.toFixed(1) ?? '—' }} FPS / p95 {{ perf.p95FrameMs?.toFixed(1) ?? '—' }} ms / stall {{ perf.stallFrames }} / draws {{ perf.drawCalls ?? '—' }} / textures {{ perf.textures ?? '—' }}（個数） / 除外 hidden {{ perf.excludedHidden }} resume {{ perf.excludedResume }}。画像容量は概算。</div>
             }
           </div>
         }
@@ -234,7 +234,14 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.engine.startPerfMeasure(30000).then(result => {
       this.perfResult.set(result);
       this.measuring.set(false);
-    }).catch(() => this.measuring.set(false));
+    }).catch(() => {
+      this.perfResult.set({
+        running: false, failed: true, failReason: 'measure-error', durationMs: 30000, foregroundMs: 0, wallMs: 0,
+        frames: 0, stallFrames: 0, stallMs: 0, excludedHidden: 0, excludedResume: 0, meanFps: null, medianFps: null,
+        p95FrameMs: null, drawCalls: null, textures: null, note: '計測失敗',
+      });
+      this.measuring.set(false);
+    });
   }
   openZoom(): void {
     const url = this.engine?.getFocusedImage(this.position());
@@ -275,5 +282,5 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   startTour(): void { this.engine?.startTour(); }
   stopTour(): void { this.engine?.stopTour(); }
   command(type: 'next' | 'previous' | 'release'): void { this.engine?.command({ type }); }
-  ngOnDestroy(): void { this.activity.abort(); clearTimeout(this.timer); this.engine?.dispose(); }
+  ngOnDestroy(): void { this.activity.abort(); clearTimeout(this.timer); this.engine?.cancelPerfMeasure('left'); this.engine?.dispose(); }
 }
