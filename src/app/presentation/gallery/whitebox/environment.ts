@@ -409,7 +409,7 @@ export class Environment {
   }
 
   private syncWashBoards(boards: THREE.Mesh[]): void {
-    if (!usesWashLook(this.waterLook) || this.waterTrial !== 'floor') return;
+    if (this.quality !== 'high' || !usesWashLook(this.waterLook) || this.waterTrial !== 'floor') return;
     const material = this.reflector.material as THREE.ShaderMaterial;
     this.ensureWashUniforms(material);
     const count = Math.min(30, boards.length);
@@ -503,6 +503,8 @@ export class Environment {
     let fragment = this.reflectorFragment.replace('vec4 base = texture2DProj( tDiffuse, vUv );', waveLine).replace('blendOverlay( base.rgb, color )', blend);
     if (usesFloorDepth(this.waterTrial)) fragment = fragment.replace('varying vec4 vUv;', 'varying vec4 vUv;\n\t\tvarying vec3 waterWorld;');
     if (this.waterTrial === 'floor' && usesWashLook(this.waterLook)) {
+      // 比較用 contact は板直下の減衰開始だけを 20cm 遅らせ、終点と反射量は維持。
+      const fadeStart = this.waterLook === 'contact' ? FLOOR_WASH.contactFadeStart : FLOOR_WASH.fadeStart;
       fragment = fragment.replace('varying vec3 waterWorld;', `varying vec3 waterWorld;
 		uniform float washBoardCount;
 		uniform vec2 washBoards[30];
@@ -516,7 +518,7 @@ export class Environment {
 				vec2 delta = floorXz - washBoards[i];
 				float along = clamp(dot(delta, washAxis[i]), -washHalf[i], washHalf[i]);
 				float dist = distance(floorXz, washBoards[i] + washAxis[i] * along);
-				contact = max(contact, 1.0 - smoothstep(0.28, washReach[i], dist));
+				contact = max(contact, 1.0 - smoothstep(${fadeStart.toFixed(2)}, washReach[i], dist));
 			}
 			return contact;
 		}`);

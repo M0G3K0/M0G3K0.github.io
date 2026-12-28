@@ -1,6 +1,7 @@
 import { afterNextRender, AfterViewInit, Component, ElementRef, inject, Injector, OnDestroy, signal, ViewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { LAYOUTS, LayoutName } from './layouts';
+import { parseDustTrial, parseWalkRippleTrial, parseWaterLook } from './water-trial';
 import { Quality } from './environment';
 import { WhiteboxEngine } from './whitebox-engine';
 import { EdgeFinish } from './board-finish';
@@ -204,16 +205,16 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly debugCount = signal('13');
   readonly waterTrial = signal('current');
   readonly waterMotion = signal('still');
-  readonly waterLook = signal('ghost');
-  readonly dustTrial = signal('current');
-  readonly walkRippleTrial = signal('current');
-  readonly moveTrial = signal('fixed');
+  readonly waterLook = signal('wash');
+  readonly dustTrial = signal('off');
+  readonly walkRippleTrial = signal('modest');
+  readonly moveTrial = signal('far');
   readonly moveTrials = [
     { key: 'fixed', label: '現行: 1.8秒' },
     { key: 'tour', label: '試作: ツアー徒歩' },
     { key: 'all', label: '試作: 自動移動すべて徒歩' },
     { key: 'compact', label: '試作: ツアー短縮' },
-    { key: 'far', label: '試作: 遠距離だけ短縮' },
+    { key: 'far', label: '既定: 遠距離だけ短縮' },
   ];
   readonly lodTrial = signal<LodTrial>('baseline');
   readonly lodTrials = LOD_TRIALS;
@@ -233,17 +234,18 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     { key: 'ghost', label: '現行: 離散タップ' },
     { key: 'melt', label: '試作: 1サンプル溶解' },
     { key: 'soft', label: '試作: 近接カーネル' },
-    { key: 'wash', label: '試作: 水面溶解' },
+    { key: 'wash', label: '既定: 水面溶解' },
+    { key: 'contact', label: '比較: 板直下を保つ (High)' },
   ];
   readonly dustTrials = [
     { key: 'current', label: '現行: 近景と遠景' },
     { key: 'nearoff', label: '試作: 近粒子なし' },
-    { key: 'off', label: '試作: 完全なし' },
+    { key: 'off', label: '既定: 完全なし' },
     { key: 'modest', label: '試作: 控えめ遠景' },
   ];
   readonly walkRippleTrials = [
     { key: 'current', label: '現行: 歩行波紋' },
-    { key: 'modest', label: '試作: 控えめ波紋' },
+    { key: 'modest', label: '既定: 控えめ波紋' },
   ];
   readonly spaceTrials = [
     { key: 'current', label: '現行' },
@@ -272,9 +274,9 @@ export class Whitebox implements AfterViewInit, OnDestroy {
         ripple: () => engine.getRippleSnapshot(),
         water: () => engine.getWaterMotionSnapshot(),
         setQuality: (quality: Quality) => engine.setQuality(quality),
-        setWaterLook: (look: string) => engine.setWaterLook(look === 'melt' || look === 'soft' || look === 'wash' ? look : 'ghost'),
-        setDust: (trial: string) => engine.setDustTrial(trial === 'nearoff' || trial === 'off' || trial === 'modest' ? trial : 'current'),
-        setWalkRipple: (trial: string) => engine.setWalkRippleTrial(trial === 'modest' ? 'modest' : 'current'),
+        setWaterLook: (value: string) => this.setWaterLook(parseWaterLook(true, value)),
+        setDust: (value: string) => this.setDustTrial(parseDustTrial(true, value)),
+        setWalkRipple: (value: string) => this.setWalkRippleTrial(parseWalkRippleTrial(true, value)),
         settled: () => engine.isFocusSettled(),
         lod: () => engine.getLodSnapshot(),
         setLod: (trial: LodTrial) => engine.setLodTrial(trial),
@@ -287,7 +289,20 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); if (position) this.profileOpen.set(false); });
     this.engine.setZoomListener(() => this.openZoom());
     this.startVideoUiLoop();
-    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); this.waterMotion.set(this.engine!.getWaterMotion()); this.waterLook.set(this.engine!.getWaterLook()); this.dustTrial.set(this.engine!.getDustTrial()); this.walkRippleTrial.set(this.engine!.getWalkRippleTrial()); this.moveTrial.set(this.engine!.getMoveTrial()); this.lodTrial.set(this.engine!.getLodTrial()); this.debugCount.set(String(this.engine!.getDebugCount())); });
+    queueMicrotask(() => {
+      const engine = this.engine;
+      if (!engine) return;
+      this.quality.set(engine.initialQuality);
+      this.spaceTrial.set(engine.getSpaceTrial());
+      this.waterTrial.set(engine.getWaterTrial());
+      this.waterMotion.set(engine.getWaterMotion());
+      this.waterLook.set(engine.getWaterLook());
+      this.dustTrial.set(engine.getDustTrial());
+      this.walkRippleTrial.set(engine.getWalkRippleTrial());
+      this.moveTrial.set(engine.getMoveTrial());
+      this.lodTrial.set(engine.getLodTrial());
+      this.debugCount.set(String(engine.getDebugCount()));
+    });
     window.addEventListener('keydown', event => {
       this.engage();
       if (event.key === 'Escape' && this.videoViewing()) { this.closeVideoMock(); return; }
@@ -344,7 +359,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     }
   }
   setWaterLook(value: string): void {
-    if (value === 'ghost' || value === 'melt' || value === 'soft' || value === 'wash') {
+    if (value === 'ghost' || value === 'melt' || value === 'soft' || value === 'wash' || value === 'contact') {
       this.waterLook.set(value);
       this.engine?.setWaterLook(value);
     }

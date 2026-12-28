@@ -1,10 +1,7 @@
 export type WaterTrial = 'current' | 'ripple' | 'depth' | 'floor';
 export type WaterMotion = 'still' | 'drift';
-/** 比較用。製品と debug 既定は ghost（現行の離散タップ）。melt / soft / wash は debug だけ。 */
-export type WaterLook = 'ghost' | 'melt' | 'soft' | 'wash';
-/** 比較用。製品と debug 既定は現行粒子。off が完全なし。 */
+export type WaterLook = 'ghost' | 'melt' | 'soft' | 'wash' | 'contact';
 export type DustTrial = 'current' | 'nearoff' | 'off' | 'modest';
-/** 比較用。製品と debug 既定は現行の歩行波紋。modest は debug だけ。 */
 export type WalkRippleTrial = 'current' | 'modest';
 
 /** 現行の波。比較の基準値。製品プレビュー既定は floor。 */
@@ -103,7 +100,7 @@ export const FLOOR_WATER = {
   reflectionChroma: 0.78,
 } as const;
 
-/** 製品既定の歩行波紋。通常視角ではほぼ見えない現行値。 */
+/** 比較用の旧歩行波紋。通常視角ではほぼ見えない現行値。 */
 export const CURRENT_WALK_RIPPLE = {
   spawnDistance: 0.8,
   ahead: 2,
@@ -216,6 +213,8 @@ export const FLOOR_WASH = {
   freqF: 4.07,
   keepAway: 0.08,
   keepContact: 0.92,
+  fadeStart: 0.28,
+  contactFadeStart: 0.48,
   reachScale: 0.70,
   reachPad: 0.42,
   farStart: 0.38,
@@ -226,14 +225,12 @@ export const FLOOR_WASH = {
 } as const;
 
 export function parseWaterLook(debug: boolean, value: string | null): WaterLook {
-  if (!debug) return 'ghost';
-  if (value === 'melt' || value === 'soft' || value === 'wash') return value;
-  return 'ghost';
+  if (debug && (value === 'ghost' || value === 'melt' || value === 'soft' || value === 'contact')) return value;
+  return 'wash';
 }
 
 export function parseWalkRippleTrial(debug: boolean, value: string | null): WalkRippleTrial {
-  if (!debug) return 'current';
-  return value === 'modest' ? 'modest' : 'current';
+  return debug && value === 'current' ? 'current' : 'modest';
 }
 
 export function floorWalkRipple(trial: WalkRippleTrial) {
@@ -241,21 +238,20 @@ export function floorWalkRipple(trial: WalkRippleTrial) {
 }
 
 export function parseDustTrial(debug: boolean, value: string | null): DustTrial {
-  if (!debug) return 'current';
-  if (value === 'nearoff' || value === 'off' || value === 'modest') return value;
-  return 'current';
+  if (debug && (value === 'current' || value === 'nearoff' || value === 'modest')) return value;
+  return 'off';
 }
 
 export function usesMeltLook(look: WaterLook): boolean {
-  return look === 'melt' || look === 'soft' || look === 'wash';
+  return look === 'soft' || usesSingleSampleLook(look);
 }
 
 export function usesWashLook(look: WaterLook): boolean {
-  return look === 'wash';
+  return look === 'wash' || look === 'contact';
 }
 
 export function usesSingleSampleLook(look: WaterLook): boolean {
-  return look === 'melt' || look === 'wash';
+  return look === 'melt' || usesWashLook(look);
 }
 
 export function floorDriftPhase(timeSec: number): { x: number; z: number; d: number; breath: number } {

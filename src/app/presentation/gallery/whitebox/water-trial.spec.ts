@@ -46,21 +46,25 @@ describe('water trial', () => {
     expect(parseWaterMotion(false, 'drift')).toBe('still');
     expect(parseWaterMotion(true, null)).toBe('still');
     expect(parseWaterMotion(true, 'drift')).toBe('drift');
-    expect(parseWaterLook(false, 'melt')).toBe('ghost');
-    expect(parseWaterLook(false, 'soft')).toBe('ghost');
-    expect(parseWaterLook(false, 'wash')).toBe('ghost');
-    expect(parseWaterLook(true, null)).toBe('ghost');
-    expect(parseWaterLook(true, 'melt')).toBe('melt');
-    expect(parseWaterLook(true, 'soft')).toBe('soft');
-    expect(parseWaterLook(true, 'wash')).toBe('wash');
-    expect(parseDustTrial(false, 'off')).toBe('current');
-    expect(parseDustTrial(true, null)).toBe('current');
-    expect(parseDustTrial(true, 'nearoff')).toBe('nearoff');
-    expect(parseDustTrial(true, 'off')).toBe('off');
-    expect(parseDustTrial(true, 'modest')).toBe('modest');
-    expect(parseWalkRippleTrial(false, 'modest')).toBe('current');
-    expect(parseWalkRippleTrial(true, null)).toBe('current');
+    expect(parseWaterLook(false, 'ghost')).toBe('wash');
+    expect(parseWaterLook(false, 'contact')).toBe('wash');
+    expect(parseWaterLook(true, null)).toBe('wash');
+    for (const look of ['ghost', 'melt', 'soft', 'wash', 'contact']) expect(parseWaterLook(true, look)).toBe(look);
+    expect(parseDustTrial(false, 'current')).toBe('off');
+    expect(parseDustTrial(true, null)).toBe('off');
+    for (const dust of ['current', 'nearoff', 'off', 'modest']) expect(parseDustTrial(true, dust)).toBe(dust);
+    expect(parseWalkRippleTrial(false, 'current')).toBe('modest');
+    expect(parseWalkRippleTrial(true, null)).toBe('modest');
+    expect(parseWalkRippleTrial(true, 'current')).toBe('current');
     expect(parseWalkRippleTrial(true, 'modest')).toBe('modest');
+  });
+
+  it('uses a single wash sample for contact and only delays the start of the fade', () => {
+    expect(usesWashLook('contact')).toBe(true);
+    expect(usesSingleSampleLook('contact')).toBe(true);
+    expect(FLOOR_WASH.contactFadeStart).toBeGreaterThan(FLOOR_WASH.fadeStart);
+    expect(FLOOR_WASH.contactFadeStart).toBeLessThan(FLOOR_WASH.reachPad + 2 * FLOOR_WASH.reachScale);
+    expect(MODEST_WALK_RIPPLE).toMatchObject({ rings: 2, life: 1.15, expand: 2.8, alpha: 0.11 });
   });
 
   it('keeps melt and soft comparison taps far below the ghost offsets', () => {
