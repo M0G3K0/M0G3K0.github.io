@@ -21,7 +21,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
         <div class="fallback"><p>この環境では WebGL2 を利用できません。</p><a routerLink="/">現行ギャラリーへ</a></div>
       } @else {
         <div #stats class="stats" [hidden]="!debug || hidePanel" aria-label="描画情報">描画を準備中…</div>
-        <div class="hud" [class.idle]="idle()" [class.open]="profileOpen()" [class.focused]="position() > 0" [class.hud-trial-frame]="trialHudClass() === 'hud-trial-frame'" [class.hud-trial-bracket]="trialHudClass() === 'hud-trial-bracket'">
+        <div class="hud" [class.idle]="idle()" [class.open]="profileOpen()" [class.focused]="position() > 0" [class.zoom-open]="!!zoomUrl() && uiState() === 'clear'" [class.hud-trial-frame]="trialHudClass() === 'hud-trial-frame'" [class.hud-trial-bracket]="trialHudClass() === 'hud-trial-bracket'" [attr.inert]="zoomUrl() && uiState() === 'clear' ? '' : null">
           <header class="hud-header">
             <div class="wordmark"><span>MGK</span><span class="wordmark-rest">// PORTFOLIO</span></div>
             @if (position()) { <button type="button" class="pill back" (click)="command('release')"><span class="hud-label">← BACK</span></button> }
@@ -77,13 +77,27 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
           </div>
         }
         @if (zoomUrl()) {
-          <div class="zoom" role="dialog" aria-modal="true" aria-label="画像の拡大">
-            <button type="button" (click)="closeZoom()">閉じる</button>
-            <div class="zoom-view" (wheel)="zoomWheel($event)" (pointerdown)="zoomPointerDown($event)" (pointermove)="zoomPointerMove($event)" (pointerup)="zoomPointerUp($event)" (pointercancel)="zoomPointerUp($event)" (dblclick)="zoomScale.set(zoomScale() > 1 ? 1 : 2)">
-              <img [src]="zoomUrl()" alt="選択中の作品" draggable="false" [style.transform]="'translate(' + zoomX() + 'px,' + zoomY() + 'px) scale(' + zoomScale() + ')' " (load)="onZoomPosterLoad($event)" (error)="fallbackZoomPoster()">
+          @if (uiState() === 'clear') {
+            <div class="zoom zoom-clear" role="dialog" aria-modal="true" aria-label="画像の拡大">
+              <button #zoomClose type="button" class="zoom-close" (click)="closeZoom()"><span class="hud-label">閉じる</span></button>
+              <div class="zoom-view" [class.zoomed]="zoomScale() > 1" [class.maxed]="zoomScale() >= 4" [class.grabbing]="zoomGrabbing()" (wheel)="zoomWheel($event)" (pointerdown)="zoomPointerDown($event)" (pointermove)="zoomPointerMove($event)" (pointerup)="zoomPointerUp($event)" (pointercancel)="zoomPointerUp($event)" (dblclick)="toggleZoom()">
+                <img [src]="zoomUrl()" alt="選択中の作品" draggable="false" [style.transform]="'translate(' + zoomX() + 'px,' + zoomY() + 'px) scale(' + zoomScale() + ')' " (load)="onZoomPosterLoad($event)" (error)="fallbackZoomPoster()">
+              </div>
+              @if (zoomHint) { <p class="zoom-hint">ホイール、ピンチ、ダブルクリックで拡大できます</p> }
+              <div class="zoom-keys">
+                <button type="button" (click)="nudgeZoom(-0.5)">縮小</button>
+                <button type="button" (click)="nudgeZoom(0.5)">拡大</button>
+              </div>
             </div>
-            <div class="zoom-controls"><button type="button" (click)="zoomScale.set(Math.max(1, zoomScale() - 0.5))">縮小</button><button type="button" (click)="zoomScale.set(Math.min(4, zoomScale() + 0.5))">拡大</button></div>
-          </div>
+          } @else {
+            <div class="zoom" role="dialog" aria-modal="true" aria-label="画像の拡大">
+              <button type="button" (click)="closeZoom()">閉じる</button>
+              <div class="zoom-view" (wheel)="zoomWheel($event)" (pointerdown)="zoomPointerDown($event)" (pointermove)="zoomPointerMove($event)" (pointerup)="zoomPointerUp($event)" (pointercancel)="zoomPointerUp($event)" (dblclick)="zoomScale.set(zoomScale() > 1 ? 1 : 2)">
+                <img [src]="zoomUrl()" alt="選択中の作品" draggable="false" [style.transform]="'translate(' + zoomX() + 'px,' + zoomY() + 'px) scale(' + zoomScale() + ')' " (load)="onZoomPosterLoad($event)" (error)="fallbackZoomPoster()">
+              </div>
+              <div class="zoom-controls"><button type="button" (click)="zoomScale.set(Math.max(1, zoomScale() - 0.5))">縮小</button><button type="button" (click)="zoomScale.set(Math.min(4, zoomScale() + 0.5))">拡大</button></div>
+            </div>
+          }
         }
         @if (debug && !hidePanel) {
           <div class="debug" aria-label="操作検証">
@@ -142,6 +156,20 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .zoom-view { overflow:auto; display:grid; place-items:center; touch-action:none; }
     .zoom-view img { max-width:90%; max-height:70vh; transform-origin:center; -webkit-user-drag:none; user-select:none; }
     .zoom-controls { display:flex; justify-content:center; }
+    .zoom-clear { background:rgba(10,16,20,.98); }
+    .zoom-clear .zoom-close { justify-self:end; margin:16px 18px 0; padding:6px 4px; background:transparent; border:0; color:#f4f7f8; cursor:pointer; }
+    .zoom-clear .zoom-close .hud-label { display:inline-flex; align-items:center; min-height:28px; text-shadow:0 0 1px rgba(10,16,20,.9), 0 0 6px rgba(10,16,20,.7); }
+    .zoom-clear .zoom-close .hud-label::before { content:"["; margin-right:.28em; }
+    .zoom-clear .zoom-close .hud-label::after { content:"]"; margin-left:.28em; }
+    .zoom-clear .zoom-view { cursor:zoom-in; }
+    .zoom-clear .zoom-view.zoomed { cursor:grab; }
+    .zoom-clear .zoom-view.maxed:not(.zoomed) { cursor:zoom-out; }
+    .zoom-clear .zoom-view.maxed { cursor:zoom-out; }
+    .zoom-clear .zoom-view.zoomed.maxed { cursor:grab; }
+    .zoom-clear .zoom-view.grabbing { cursor:grabbing; }
+    .zoom-hint { margin:0; padding:8px 16px 16px; text-align:center; color:rgba(244,247,248,.62); font-size:11px; letter-spacing:.04em; }
+    .zoom-keys { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+    .hud.zoom-open { opacity:0 !important; visibility:hidden; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
     .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
     @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .profile { right:16px; top:80px; } }
@@ -153,6 +181,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   @ViewChild('map') private map?: ElementRef<HTMLCanvasElement>;
   @ViewChild('videoPlay') private videoPlay?: ElementRef<HTMLButtonElement>;
   @ViewChild('videoClose') private videoClose?: ElementRef<HTMLButtonElement>;
+  @ViewChild('zoomClose') private zoomClose?: ElementRef<HTMLButtonElement>;
   readonly unsupported = signal(false);
   readonly zoomUrl = signal<string | null>(null);
   readonly zoomScale = signal(1);
@@ -161,6 +190,8 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   private zoomPointers = new Map<number, {x: number; y: number}>();
   private pinchDistance = 0;
   private lastTap = 0;
+  readonly zoomGrabbing = signal(false);
+  private zoomOpener?: HTMLElement;
   readonly Math = Math;
   readonly quality = signal<Quality>('standard');
   readonly layout = signal<LayoutName | 'winding'>('winding');
@@ -262,6 +293,22 @@ export class Whitebox implements AfterViewInit, OnDestroy {
         this.focusVideoControl(videoFocusSelector(true));
         return;
       }
+      if (this.zoomUrl() && this.uiState() === 'clear') {
+        if (event.key === 'Tab') { event.preventDefault(); this.cycleZoomFocus(event.shiftKey); return; }
+        if (event.key === 'Escape') { this.closeZoom(); return; }
+        if (event.key === '+' || event.key === '=' || event.key === 'Add') { event.preventDefault(); this.nudgeZoom(0.5); return; }
+        if (event.key === '-' || event.key === '_' || event.key === 'Subtract') { event.preventDefault(); this.nudgeZoom(-0.5); return; }
+        if (event.key === '0') { event.preventDefault(); this.zoomScale.set(1); this.zoomX.set(0); this.zoomY.set(0); return; }
+        if (this.zoomScale() > 1 && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+          event.preventDefault();
+          const step = 40;
+          if (event.key === 'ArrowLeft') this.zoomX.update(x => x + step);
+          if (event.key === 'ArrowRight') this.zoomX.update(x => x - step);
+          if (event.key === 'ArrowUp') this.zoomY.update(y => y + step);
+          if (event.key === 'ArrowDown') this.zoomY.update(y => y - step);
+          return;
+        }
+      }
       if (event.key === 'Escape' && this.zoomUrl()) this.closeZoom();
       if (event.key === 'Enter' && this.position() && !this.zoomUrl() && !this.videoViewing()) {
         if (event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|BUTTON|A|SELECT)$/.test(event.target.tagName)) return;
@@ -349,7 +396,12 @@ export class Whitebox implements AfterViewInit, OnDestroy {
       return;
     }
     const url = this.engine?.getFocusedImage(this.position());
-    if (url) { this.engine?.setPaused(true); this.zoomScale.set(1); this.zoomX.set(0); this.zoomY.set(0); this.zoomUrl.set(url); }
+    if (url) {
+      this.zoomOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+      this.engine?.setPaused(true);
+      this.zoomScale.set(1); this.zoomX.set(0); this.zoomY.set(0); this.zoomGrabbing.set(false); this.zoomUrl.set(url);
+      if (this.uiState() === 'clear') this.focusZoomClose();
+    }
   }
   openVideoMock(event?: Event): void {
     this.syncVideoUi();
@@ -422,7 +474,39 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.playerRect.set(player);
     this.pictureRect.set(letterbox16x9({ left: 0, top: 0, width: player.width, height: player.height }));
   }
-  closeZoom(): void { this.zoomPointers.clear(); this.zoomUrl.set(null); this.engine?.setPaused(false); }
+  closeZoom(): void {
+    this.zoomPointers.clear();
+    this.zoomGrabbing.set(false);
+    this.zoomUrl.set(null);
+    this.engine?.setPaused(false);
+    const opener = this.zoomOpener;
+    this.zoomOpener = undefined;
+    if (this.uiState() === 'clear') {
+      afterNextRender(() => {
+        const fallback = this.container.nativeElement.querySelector('.zoom-access');
+        const target = opener && document.contains(opener) ? opener : fallback;
+        if (target instanceof HTMLElement) target.focus();
+      }, { injector: this.injector });
+    }
+  }
+  toggleZoom(): void {
+    this.zoomScale.set(this.zoomScale() > 1 ? 1 : 2);
+    if (this.zoomScale() === 1) { this.zoomX.set(0); this.zoomY.set(0); }
+  }
+  nudgeZoom(delta: number): void {
+    this.zoomScale.update(scale => Math.max(1, Math.min(4, scale + delta)));
+    if (this.zoomScale() === 1) { this.zoomX.set(0); this.zoomY.set(0); }
+  }
+  private focusZoomClose(): void {
+    afterNextRender(() => this.zoomClose?.nativeElement.focus(), { injector: this.injector });
+  }
+  private cycleZoomFocus(backward: boolean): void {
+    const nodes = [...this.container.nativeElement.querySelectorAll<HTMLElement>('.zoom-clear button')];
+    if (!nodes.length) return;
+    const index = Math.max(0, nodes.indexOf(document.activeElement as HTMLElement));
+    const next = nodes[(index + (backward ? -1 : 1) + nodes.length) % nodes.length];
+    next.focus();
+  }
   onZoomPosterLoad(event: Event): void { this.replaceUnusablePoster(event, url => this.zoomUrl.set(url)); }
   fallbackZoomPoster(): void { this.advancePosterFallback(this.zoomUrl(), url => this.zoomUrl.set(url)); }
   onVideoPosterLoad(event: Event): void { this.replaceUnusablePoster(event, url => this.videoPoster.set(url)); }
@@ -440,6 +524,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   zoomPointerDown(event: PointerEvent): void {
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     this.zoomPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (this.zoomScale() > 1) this.zoomGrabbing.set(true);
     const points = [...this.zoomPointers.values()];
     if (points.length === 2) this.pinchDistance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
   }
@@ -463,6 +548,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     }
     this.zoomPointers.delete(event.pointerId);
     this.pinchDistance = 0;
+    if (!this.zoomPointers.size) this.zoomGrabbing.set(false);
   }
   zoomWheel(event: WheelEvent): void {
     event.preventDefault();
