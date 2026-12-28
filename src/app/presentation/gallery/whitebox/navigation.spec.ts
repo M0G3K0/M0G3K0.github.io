@@ -155,6 +155,109 @@ describe('Navigation', () => {
     navigation.update(0.016);
     expect(camera.position.distanceTo(moving)).toBeGreaterThan(0);
   });
+  it('retreats in a straight line and keeps the viewing yaw', () => {
+    const { camera, navigation } = setup();
+    camera.position.set(0, 1.65, 4);
+    camera.lookAt(0, 1.25, 0);
+    navigation.reset(camera.position.clone(), new THREE.Vector3(0, 1.25, 0));
+    const yaw = camera.rotation.y;
+    navigation.command({ type: 'retreat', position: new THREE.Vector3(0, 1.65, 6.2), lookAt: new THREE.Vector3(0, 1.25, 0) });
+    for (let i = 0; i < 100; i++) navigation.update(0.02);
+    expect(camera.position.z).toBeCloseTo(6.2, 2);
+    expect(camera.position.x).toBeCloseTo(0, 2);
+    expect(camera.rotation.y).toBeCloseTo(yaw, 5);
+  });
+  it('retreats around a blocker when a via point is given', () => {
+    const { camera, board, navigation } = setup();
+    const blocker = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2));
+    blocker.position.set(0, 1.25, 5.1);
+    blocker.updateMatrixWorld();
+    navigation.setBoards([board, blocker]);
+    camera.position.set(0, 1.65, 4);
+    navigation.reset(camera.position.clone(), new THREE.Vector3(0, 1.25, 0));
+    navigation.command({
+      type: 'retreat',
+      via: new THREE.Vector3(2.2, 1.65, 4.2),
+      position: new THREE.Vector3(2.2, 1.65, 6.3),
+      lookAt: new THREE.Vector3(0, 1.25, 0),
+    });
+    for (let i = 0; i < 120; i++) navigation.update(0.02);
+    expect(camera.position.x).toBeCloseTo(2.2, 1);
+    expect(camera.position.z).toBeCloseTo(6.3, 1);
+  });
+  it('does not retreat through another board', () => {
+    const { camera, board, navigation } = setup();
+    const blocker = new THREE.Mesh(new THREE.PlaneGeometry(4, 2));
+    blocker.position.set(0, 1.25, 5);
+    blocker.updateMatrixWorld();
+    navigation.setBoards([board, blocker]);
+    camera.position.set(0, 1.65, 4);
+    navigation.reset(camera.position.clone(), new THREE.Vector3(0, 1.25, 0));
+    navigation.command({ type: 'retreat', position: new THREE.Vector3(0, 1.65, 6.4), lookAt: new THREE.Vector3(0, 1.25, 0) });
+    for (let i = 0; i < 100; i++) navigation.update(0.02);
+    expect(camera.position.z).toBeCloseTo(4, 2);
+  });
+  it('stops a last-end tour that starts on the final work', () => {
+    const { camera, board, navigation } = setup();
+    const second = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    second.position.set(6, 1.25, 0); second.updateMatrixWorld();
+    navigation.setBoards([board, second]);
+    navigation.command({ type: 'focus', index: 1 });
+    for (let i = 0; i < 40; i++) navigation.update(0.05);
+    navigation.startTour(1, 'last');
+    expect(navigation.isTouring()).toBe(true);
+    for (let i = 0; i < 70; i++) navigation.update(0.05);
+    expect(navigation.isTouring()).toBe(false);
+    expect(camera.position.x).toBeCloseTo(6, 1);
+  });
+  it('tries the other face when the clear tour has a blocked portrait viewing point', () => {
+    const { camera, board, navigation } = setup(1.5, 0.46, 70);
+    const blocker = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    blocker.position.copy(focusPosition(camera, board, 0.58, 0.70)).setY(1.25);
+    blocker.updateMatrixWorld();
+    navigation.setBoards([board, blocker]);
+    navigation.command({ type: 'focus', index: 0 });
+    expect(navigation.isTransitioning()).toBe(false);
+
+    navigation.setFocusFaceFallback(true);
+    navigation.startTour(0, 'last', true);
+    for (let i = 0; i < 40; i++) navigation.update(0.05);
+    expect(navigation.isFocusSettled()).toBe(true);
+    expect(navigation.isTouring()).toBe(true);
+    expect(camera.position.z).toBeLessThan(0);
+  });
+
+  it('keeps the settled work selected when the clear tour stops', () => {
+    const { navigation } = setup();
+    navigation.startTour(0, 'last', true);
+    for (let i = 0; i < 110; i++) navigation.update(0.05);
+    expect(navigation.isTouring()).toBe(false);
+    expect(navigation.isFocusSettled()).toBe(true);
+
+    navigation.startTour(0, 'last', true);
+    navigation.stopTour(true);
+    expect(navigation.isFocusSettled()).toBe(true);
+  });
+
+  it('starts from the current board and can stop after one loop', () => {
+    const { camera, board, navigation } = setup();
+    const second = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    second.position.set(6, 1.25, 0); second.updateMatrixWorld();
+    const third = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    third.position.set(12, 1.25, 0); third.updateMatrixWorld();
+    navigation.setBoards([board, second, third]);
+    navigation.command({ type: 'focus', index: 2 });
+    for (let i = 0; i < 40; i++) navigation.update(0.05);
+    navigation.startTour(2, 'loop');
+    expect(navigation.isTouring()).toBe(true);
+    for (let i = 0; i < 110; i++) navigation.update(0.05);
+    expect(camera.position.x).toBeCloseTo(0, 1);
+    for (let i = 0; i < 110; i++) navigation.update(0.05);
+    expect(camera.position.x).toBeCloseTo(6, 1);
+    for (let i = 0; i < 70; i++) navigation.update(0.05);
+    expect(navigation.isTouring()).toBe(false);
+    expect(camera.position.x).toBeCloseTo(6, 1);
+  });
   it('tours boards in order, dwells, and stops at the end', () => {
     const { camera, board, navigation } = setup();
     const second = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));

@@ -13,6 +13,9 @@ import { approachOpacity, focusNeighborOpacity } from './focus-trial';
 import { parseWaterTrial, type WaterTrial } from './water-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 import { parseLodTrial, posterUrl, type LodTrial } from './artwork-lod';
+import { parseBackTrial, parseTourEndTrial, parseUiStateTrial, type BackTrial, type TourEndTrial, type UiStateTrial } from './ui-state-trial';
+import { chooseRetreatStand } from './retreat-position';
+import { mapHeadingAngle } from './map-draw';
 import { ArtworkTextureManager, type ArtworkLodSnapshot } from './artwork-textures';
 import { PerfMeter, type PerfSnapshot } from './perf-meter';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
@@ -38,6 +41,11 @@ export class WhiteboxEngine {
   private spaceTrial: SpaceTrial = 'current';
   private waterTrial: WaterTrial = 'current';
   private lodTrial: LodTrial = 'adaptive';
+  private uiState: UiStateTrial = 'current';
+  private backTrial: BackTrial = 'pull';
+  private tourEnd: TourEndTrial = 'last';
+  private retreatContext?: THREE.Mesh;
+  private readonly artworkFogLift = new Map<THREE.Mesh, { value: number }>();
   private debugCount = 13;
   private orderSeed: number | null = null;
   private focusFade: number[] = [];
@@ -78,6 +86,9 @@ export class WhiteboxEngine {
     this.spaceTrial = parseSpaceTrial(params.get('debug') === '1', params.get('space'));
     this.waterTrial = parseWaterTrial(params.get('debug') === '1', params.get('water'));
     this.lodTrial = parseLodTrial(params.get('debug') === '1', params.get('lod'));
+    this.uiState = parseUiStateTrial(params.get('debug') === '1', params.get('uiState'));
+    this.backTrial = parseBackTrial(params.get('debug') === '1', this.uiState, params.get('back'));
+    this.tourEnd = parseTourEndTrial(params.get('debug') === '1', this.uiState, params.get('tourEnd'));
     this.debugCount = parseDebugCount(params.get('debug') === '1', params.get('count'));
     this.artworkTextures = new ArtworkTextureManager(WORKS, this.lodTrial, document.baseURI);
     const seed = params.get('debug') === '1' ? params.get('order') : null;
@@ -93,6 +104,7 @@ export class WhiteboxEngine {
     this.scene.updateMatrixWorld(true);
     this.activeBoards = [...this.boards];
     this.navigation = new Navigation(this.camera, this.activeBoards);
+    this.navigation.setFocusFaceFallback(this.uiState === 'clear');
     this.input = new NavigationInput(canvas, command => this.command(command), (x, y) => this.pick(x, y));
     Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none' });
     this.container.appendChild(canvas);
@@ -122,18 +134,23 @@ export class WhiteboxEngine {
     const geometry = new THREE.PlaneGeometry(height * ratio, height);
     // 表裏と Standard の鏡像は同じ Texture を参照する。解像度切替は image の差し替えで同期する。
     const texture: THREE.Texture = this.artworkTextures.createTexture(workIndex, ratio);
+    const fogLift = { value: 0 };
     const shadeArtwork = (material: THREE.MeshBasicMaterial): void => {
       // 作品の色を大きく変えず、上からの柔らかい光を薄く加える。
       material.onBeforeCompile = shader => {
+        shader.uniforms['artworkFogLift'] = fogLift;
         shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
           .replace('#include <uv_vertex>', '#include <uv_vertex>\nartworkHeight = uv.y;');
-        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;')
-          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.92, 1.0, clamp(artworkHeight, 0.0, 1.0));');
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float artworkHeight;\nuniform float artworkFogLift;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.92, 1.0, clamp(artworkHeight, 0.0, 1.0));')
+          .replace('#include <fog_fragment>', THREE.ShaderChunk.fog_fragment.replace(
+            'fogFactor );', 'fogFactor * (1.0 - artworkFogLift) );'));
       };
     };
     const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide, transparent: true, opacity: 1 });
     shadeArtwork(material);
     const board = new THREE.Mesh(geometry, material);
+    this.artworkFogLift.set(board, fogLift);
     board.userData['artworkSize'] = { width: height * ratio, height };
     board.userData['artworkFace'] = 'front';
     board.userData['workIndex'] = workIndex;
@@ -203,7 +220,7 @@ export class WhiteboxEngine {
 
   setPaused(paused: boolean): void {
     this.paused = paused;
-    if (paused) { this.navigation.stopTour(); this.input.clear(); }
+    if (paused) { this.stopTour(); this.input.clear(); }
   }
   setMap(canvas: HTMLCanvasElement): void { this.mapCanvas = canvas; }
   setZoomListener(listener: () => void): void { this.zoomListener = listener; }
@@ -225,8 +242,16 @@ export class WhiteboxEngine {
     listener(0, this.activeBoards.length, '', '');
   }
   setTourListener(listener: (active: boolean) => void): void { this.navigation.setTourListener(listener); }
-  startTour(): void { this.navigation.startTour(); }
-  stopTour(): void { this.navigation.stopTour(); }
+  startTour(fromIndex?: number, end?: TourEndTrial): void {
+    this.retreatContext = undefined;
+    if (this.uiState === 'clear') {
+      const start = fromIndex ?? (this.selected >= 0 ? this.selected : 0);
+      this.navigation.startTour(start, end ?? this.tourEnd, true);
+      return;
+    }
+    this.navigation.startTour();
+  }
+  stopTour(): void { this.navigation.stopTour(this.uiState === 'clear'); }
   setLayout(name: LayoutName | 'winding'): void { this.layout = name; this.rebuildLayout(); }
   setSpaceTrial(trial: SpaceTrial): void { this.spaceTrial = trial; this.environment.setMistFog(trial === 'mist'); this.resetView(); }
   getSpaceTrial(): SpaceTrial { return this.spaceTrial; }
@@ -237,12 +262,16 @@ export class WhiteboxEngine {
     aspect: number;
     fov: number;
     camera: { x: number; y: number; z: number };
+    yaw: number;
+    transitioning: boolean;
     boards: { x: number; y: number; z: number; yaw: number; width: number; height: number }[];
   } {
     return {
       aspect: this.camera.aspect,
       fov: this.camera.fov,
       camera: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
+      yaw: this.camera.rotation.y,
+      transitioning: this.navigation.isTransitioning(),
       boards: this.activeBoards.map(board => {
         const size = boardDimensions(board);
         return { x: board.position.x, y: board.position.y, z: board.position.z, yaw: board.rotation.y, width: size.width, height: size.height };
@@ -254,6 +283,18 @@ export class WhiteboxEngine {
   getRippleSnapshot(): ReturnType<Environment['getRippleSnapshot']> { return this.environment.getRippleSnapshot(); }
   setLodTrial(trial: LodTrial): void { this.lodTrial = trial; this.artworkTextures.setTrial(trial); }
   getLodTrial(): LodTrial { return this.lodTrial; }
+  getUiState(): UiStateTrial { return this.uiState; }
+  getBackTrial(): BackTrial { return this.backTrial; }
+  getTourEnd(): TourEndTrial { return this.tourEnd; }
+  setUiState(trial: UiStateTrial): void {
+    this.uiState = trial;
+    this.navigation.setFocusFaceFallback(trial === 'clear');
+    this.retreatContext = undefined;
+    this.backTrial = parseBackTrial(true, trial, new URLSearchParams(window.location.search).get('back'));
+    this.tourEnd = parseTourEndTrial(true, trial, new URLSearchParams(window.location.search).get('tourEnd'));
+  }
+  setBackTrial(trial: BackTrial): void { this.backTrial = this.uiState === 'clear' ? trial : 'pull'; }
+  setTourEnd(trial: TourEndTrial): void { this.tourEnd = this.uiState === 'clear' ? trial : 'last'; }
   getLodSnapshot(): ArtworkLodSnapshot { return this.artworkTextures.snapshot(this.activeBoards, this.selected); }
   startPerfMeasure(durationMs = 30000): Promise<PerfSnapshot> {
     return this.perfMeter.start(durationMs).then(result => { this.lastPerf = result; return result; });
@@ -267,6 +308,7 @@ export class WhiteboxEngine {
   setVariation(value: number): void { this.variation = value; this.rebuildLayout(); }
 
   private rebuildLayout(): void {
+    this.retreatContext = undefined;
     const restartTour = this.navigation.isTouring();
     this.navigation.stopTour();
     this.focusFade = [];
@@ -329,7 +371,26 @@ export class WhiteboxEngine {
     this.navigation.reset(view.position, view.target);
   }
 
-  command(command: Command): void { if (!this.paused) this.navigation.command(command); }
+  command(command: Command): void {
+    if (this.paused) return;
+    if (command.type !== 'move' || command.x || command.y || command.z) this.retreatContext = undefined;
+    if (command.type === 'release' && this.uiState === 'clear' && this.backTrial === 'pull' && this.selected >= 0) {
+      const board = this.activeBoards[this.selected];
+      this.navigation.command({ type: 'release' });
+      if (board) {
+        const view = chooseRetreatStand(this.camera, board, this.activeBoards);
+        if (view) {
+          this.navigation.command({ type: 'retreat', position: view.position, lookAt: view.lookAt, via: view.via });
+          // In the portrait layout a visible neighbor may be deep in the existing fog.
+          if (this.camera.aspect < 0.8 && view.context && view.position.distanceTo(view.context.position) > 18) {
+            this.retreatContext = view.context;
+          }
+        }
+      }
+      return;
+    }
+    this.navigation.command(command);
+  }
 
   private pick(x: number, y: number): void {
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -380,6 +441,11 @@ export class WhiteboxEngine {
       this.navigation.update(delta);
     }
     this.syncFocusTrial(this.paused ? 0 : delta);
+    if (!this.paused) {
+      for (const [board, uniform] of this.artworkFogLift) {
+        uniform.value = THREE.MathUtils.damp(uniform.value, board === this.retreatContext ? 0.22 : 0, 5, delta);
+      }
+    }
     wrapBoards(this.activeBoards, this.camera.position);
     this.scene.updateMatrixWorld(true);
     this.updateBoardVisibility();
@@ -483,6 +549,29 @@ export class WhiteboxEngine {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.strokeStyle = ctx.fillStyle = '#222222';
     ctx.lineWidth = 1;
+    if (this.uiState === 'clear') {
+      points.forEach((p, i) => {
+        ctx.beginPath();
+        ctx.arc(x(p.x), y(p.z), i === this.selected ? 5 : 2, 0, Math.PI * 2);
+        if (i === this.selected) { ctx.lineWidth = 1.6; ctx.stroke(); ctx.lineWidth = 1; }
+        else ctx.fill();
+      });
+      const heading = mapHeadingAngle(this.camera.rotation.y);
+      ctx.save();
+      ctx.translate(x(this.camera.position.x), y(this.camera.position.z));
+      ctx.rotate(heading);
+      ctx.beginPath();
+      ctx.moveTo(6.2, 0);
+      ctx.lineTo(-4.2, 3.6);
+      ctx.lineTo(-4.2, -3.6);
+      ctx.closePath();
+      ctx.strokeStyle = '#eef3f5';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
     points.forEach((p, i) => {
       ctx.beginPath(); ctx.arc(x(p.x), y(p.z), i === this.selected ? 4 : 2, 0, Math.PI * 2);
       if (i === this.selected) ctx.stroke(); else ctx.fill();
