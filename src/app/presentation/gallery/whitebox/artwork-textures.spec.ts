@@ -80,6 +80,17 @@ describe('artwork textures', () => {
     manager.dispose();
   });
 
+  it('keeps a fallback image when the first load fails', async () => {
+    const manager = new ArtworkTextureManager(WORKS, 'baseline', 'https://example.test/', async () => {
+      throw new Error('network');
+    });
+    const texture = manager.createTexture(0, 2360 / 1640);
+    await flush();
+    expect(texture.image).toBeInstanceOf(HTMLCanvasElement);
+    expect(manager.loads.failed).toBe(1);
+    manager.dispose();
+  });
+
   it('does not fetch movie or music, only the existing poster url', async () => {
     const urls: string[] = [];
     const movieIndex = WORKS.findIndex(work => work.type === 'movie');

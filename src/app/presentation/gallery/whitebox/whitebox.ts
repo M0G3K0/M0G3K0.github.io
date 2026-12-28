@@ -5,6 +5,8 @@ import { Quality } from './environment';
 import { WhiteboxEngine } from './whitebox-engine';
 import { EdgeFinish } from './board-finish';
 import { selectedIndexLabel } from './hud-index';
+import { LOD_TRIALS, type LodTrial } from './artwork-lod';
+import type { PerfSnapshot } from './perf-meter';
 
 @Component({
   selector: 'app-whitebox',
@@ -65,7 +67,12 @@ import { selectedIndexLabel } from './hud-index';
             <label>空間 <select [value]="spaceTrial()" (change)="setSpaceTrial($any($event.target).value)">@for (option of spaceTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>点数 <select [value]="debugCount()" (change)="setDebugCount($any($event.target).value)"><option value="9">9</option><option value="13">13</option><option value="17">17</option><option value="30">30</option></select></label>
             <label>水面 <select [value]="waterTrial()" (change)="setWaterTrial($any($event.target).value)">@for (option of waterTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+            <label>画像 <select [value]="lodTrial()" (change)="setLodTrial($any($event.target).value)">@for (option of lodTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+            <button type="button" (click)="startMeasure()" [disabled]="measuring()">{{ measuring() ? '計測中…' : '30秒計測' }}</button>
             <button type="button" (click)="touring() ? stopTour() : startTour()">ツアー開始・停止</button><button type="button" (click)="command('previous')">前の作品</button><button type="button" (click)="command('next')">次の作品</button><button type="button" (click)="command('release')">フォーカス解除</button><span>WASD / Q・E / ドラッグ</span>
+            @if (perfResult(); as perf) {
+              <div class="perf" aria-live="polite">正式計測 {{ (perf.foregroundMs / 1000).toFixed(1) }}s前景 / 平均 {{ perf.meanFps?.toFixed(1) ?? '—' }} FPS / 中央 {{ perf.medianFps?.toFixed(1) ?? '—' }} FPS / p95 {{ perf.p95FrameMs?.toFixed(1) ?? '—' }} ms / draws {{ perf.drawCalls ?? '—' }} / textures {{ perf.textures ?? '—' }}（個数） / 除外 hidden {{ perf.excludedHidden }} resume {{ perf.excludedResume }}。画像容量は概算。</div>
+            }
           </div>
         }
       }
@@ -137,6 +144,10 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly spaceTrial = signal('current');
   readonly debugCount = signal('13');
   readonly waterTrial = signal('current');
+  readonly lodTrial = signal<LodTrial>('baseline');
+  readonly lodTrials = LOD_TRIALS;
+  readonly measuring = signal(false);
+  readonly perfResult = signal<PerfSnapshot | null>(null);
   readonly waterTrials = [
     { key: 'current', label: '現行' },
     { key: 'ripple', label: '試作: さざ波' },
@@ -165,13 +176,17 @@ export class Whitebox implements AfterViewInit, OnDestroy {
       (window as Window & { __galleryDebug?: unknown }).__galleryDebug = {
         focus: (index: number) => engine.focusWork(index),
         snapshot: () => engine.getLayoutSnapshot(),
+        lod: () => engine.getLodSnapshot(),
+        setLod: (trial: LodTrial) => engine.setLodTrial(trial),
+        measure: (durationMs = 30000) => engine.startPerfMeasure(durationMs),
+        perf: () => engine.getPerfSnapshot(),
       };
     }
     this.engine.setMap(this.map!.nativeElement);
     this.engine.setTourListener(active => this.touring.set(active));
     this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); if (position) this.profileOpen.set(false); });
     this.engine.setZoomListener(() => this.openZoom());
-    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); this.debugCount.set(String(this.engine!.getDebugCount())); });
+    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); this.lodTrial.set(this.engine!.getLodTrial()); this.debugCount.set(String(this.engine!.getDebugCount())); });
     window.addEventListener('keydown', event => {
       this.engage();
       if (event.key === 'Escape' && this.zoomUrl()) this.closeZoom();
@@ -206,6 +221,20 @@ export class Whitebox implements AfterViewInit, OnDestroy {
       this.waterTrial.set(value);
       this.engine?.setWaterTrial(value);
     }
+  }
+  setLodTrial(value: string): void {
+    if (value === 'baseline' || value === 'adaptive' || value === '512' || value === '1024' || value === 'original') {
+      this.lodTrial.set(value);
+      this.engine?.setLodTrial(value);
+    }
+  }
+  startMeasure(): void {
+    if (!this.engine || this.measuring()) return;
+    this.measuring.set(true);
+    this.engine.startPerfMeasure(30000).then(result => {
+      this.perfResult.set(result);
+      this.measuring.set(false);
+    }).catch(() => this.measuring.set(false));
   }
   openZoom(): void {
     const url = this.engine?.getFocusedImage(this.position());
