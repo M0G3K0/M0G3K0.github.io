@@ -1,20 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CURRENT_WALK_RIPPLE,
   CURRENT_WATER,
   DEPTH_WATER,
+  FLOOR_WALK_RIPPLE,
+  FLOOR_WATER,
   RIPPLE_WATER,
+  fadeAmount,
+  floorTint,
   mirrorOpacity,
   parseWaterTrial,
   reflectionMix,
+  walkRippleLead,
+  walkRippleRadius,
 } from './water-trial';
 
 describe('water trial', () => {
   it('keeps the product default when debug is off', () => {
     expect(parseWaterTrial(false, 'ripple')).toBe('current');
     expect(parseWaterTrial(false, 'depth')).toBe('current');
+    expect(parseWaterTrial(false, 'floor')).toBe('current');
     expect(parseWaterTrial(true, null)).toBe('current');
     expect(parseWaterTrial(true, 'ripple')).toBe('ripple');
     expect(parseWaterTrial(true, 'depth')).toBe('depth');
+    expect(parseWaterTrial(true, 'floor')).toBe('floor');
   });
 
   it('makes the ripple trial finer and smaller without changing depth values', () => {
@@ -28,14 +37,59 @@ describe('water trial', () => {
     expect(mirrorOpacity('ripple', 12)).toBe(CURRENT_WATER.mirrorOpacity);
   });
 
-  it('fades depth-trial reflection and mirror with distance and leaves current mix flat', () => {
+  it('matches depth-trial shader fade starts instead of a 0-to-1 smoothstep', () => {
+    expect(fadeAmount(0, DEPTH_WATER.fadeDistance, DEPTH_WATER.fadeStartHigh)).toBe(0);
+    expect(fadeAmount(DEPTH_WATER.fadeDistance * DEPTH_WATER.fadeStartHigh, DEPTH_WATER.fadeDistance, DEPTH_WATER.fadeStartHigh)).toBe(0);
     expect(reflectionMix('current', 0)).toBe(CURRENT_WATER.highMix);
     expect(reflectionMix('current', 24)).toBe(CURRENT_WATER.highMix);
     expect(reflectionMix('depth', 0)).toBe(DEPTH_WATER.highMixNear);
+    expect(reflectionMix('depth', DEPTH_WATER.fadeDistance * DEPTH_WATER.fadeStartHigh)).toBe(DEPTH_WATER.highMixNear);
     expect(reflectionMix('depth', DEPTH_WATER.fadeDistance)).toBeCloseTo(DEPTH_WATER.highMixFar);
     expect(reflectionMix('depth', 12)).toBeLessThan(reflectionMix('depth', 2));
+    expect(mirrorOpacity('depth', DEPTH_WATER.fadeDistance * DEPTH_WATER.fadeStartMirror)).toBe(DEPTH_WATER.mirrorOpacityNear);
     expect(mirrorOpacity('depth', 20)).toBeLessThan(mirrorOpacity('depth', 2));
+    expect(floorTint('depth', 0)[0]).toBe(DEPTH_WATER.floorNear[0]);
+    expect(floorTint('depth', DEPTH_WATER.fadeDistance)[0]).toBeCloseTo(DEPTH_WATER.floorFar[0]);
     expect(DEPTH_WATER.shadowOpacity).toBeLessThan(CURRENT_WATER.shadowOpacity);
     expect(DEPTH_WATER.shadowScaleY).toBeGreaterThan(CURRENT_WATER.shadowScaleY);
+  });
+
+  it('builds the floor trial from fine waves, a clearer floor, and earlier reflection fade', () => {
+    expect(FLOOR_WATER.highFreqA).toBeGreaterThan(CURRENT_WATER.highFreqA);
+    expect(FLOOR_WATER.highAmpA).toBeLessThan(CURRENT_WATER.highAmpA);
+    expect(FLOOR_WATER.highBlur).toBeGreaterThan(RIPPLE_WATER.highBlur);
+    expect(FLOOR_WATER.highBlurV).toBeGreaterThan(FLOOR_WATER.highBlur * 4);
+    expect(FLOOR_WATER.highMixNear).toBeLessThan(CURRENT_WATER.highMix);
+    expect(FLOOR_WATER.highMixNear).toBeGreaterThan(0.24);
+    expect(FLOOR_WATER.reflectionChroma).toBeLessThan(1);
+    expect(FLOOR_WATER.floorNear[0]).toBeLessThan(DEPTH_WATER.floorNear[0]);
+    expect(FLOOR_WATER.mirrorOpacityNear).toBeLessThan(CURRENT_WATER.mirrorOpacity);
+    expect(reflectionMix('floor', 0)).toBe(FLOOR_WATER.highMixNear);
+    expect(reflectionMix('floor', FLOOR_WATER.fadeDistance * FLOOR_WATER.fadeStartHigh)).toBe(FLOOR_WATER.highMixNear);
+    expect(reflectionMix('floor', 10)).toBeLessThan(reflectionMix('floor', 2));
+    expect(reflectionMix('floor', FLOOR_WATER.fadeDistance)).toBeCloseTo(FLOOR_WATER.highMixFar);
+    expect(mirrorOpacity('floor', FLOOR_WATER.fadeDistance * FLOOR_WATER.fadeStartMirror)).toBe(FLOOR_WATER.mirrorOpacityNear);
+    expect(mirrorOpacity('floor', 12)).toBeLessThan(mirrorOpacity('floor', 2));
+    expect(floorTint('floor', 0)[0]).toBe(FLOOR_WATER.floorNear[0]);
+    expect(floorTint('floor', FLOOR_WATER.fadeDistance * FLOOR_WATER.fadeStartFloor)).toEqual([...FLOOR_WATER.floorNear]);
+    expect(floorTint('floor', 2)[2]).toBeLessThan(floorTint('depth', 2)[2]);
+    expect(FLOOR_WATER.fadeStartFloor).toBeGreaterThan(FLOOR_WATER.fadeStartHigh);
+    expect(floorTint('floor', FLOOR_WATER.fadeDistance)[0]).toBeCloseTo(FLOOR_WATER.floorFar[0]);
+    expect(FLOOR_WATER.shadowOpacity).toBeLessThan(CURRENT_WATER.shadowOpacity);
+  });
+
+  it('lets the floor walk ripple reach the visible ground and keeps the product ripple short', () => {
+    expect(CURRENT_WALK_RIPPLE.ahead).toBe(2);
+    expect(walkRippleLead('current', CURRENT_WALK_RIPPLE.spawnDistance / 2.8)).toBeLessThan(2.8);
+    expect(walkRippleLead('current', CURRENT_WALK_RIPPLE.life)).toBeLessThan(2.8);
+    expect(FLOOR_WALK_RIPPLE.ahead).toBeLessThan(1);
+    expect(FLOOR_WALK_RIPPLE.rings).toBeGreaterThan(1);
+    expect(FLOOR_WALK_RIPPLE.expand).toBeGreaterThan(2.8);
+    expect(walkRippleLead('floor', 0.9)).toBeGreaterThan(2.8);
+    expect(walkRippleLead('floor', 1.2)).toBeGreaterThan(walkRippleLead('floor', 0.9));
+    expect(walkRippleLead('floor', FLOOR_WALK_RIPPLE.life, 0)).toBeGreaterThan(2.8);
+    expect(walkRippleRadius('floor', FLOOR_WALK_RIPPLE.life)).toBeGreaterThan(walkRippleRadius('current', CURRENT_WALK_RIPPLE.life));
+    expect(FLOOR_WALK_RIPPLE.alpha).toBeGreaterThan(CURRENT_WALK_RIPPLE.alpha);
+    expect(FLOOR_WALK_RIPPLE.fadeIn).toBeGreaterThan(0);
   });
 });
