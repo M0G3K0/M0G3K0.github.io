@@ -2,14 +2,14 @@ import * as THREE from 'three';
 import { ensureViewingClearance, YAW_RULE, type BoardSize, type Placement } from './layouts';
 import { LOOP } from './loop-space';
 
-export type SpaceTrial = 'current' | 'camera' | 'field' | 'mist';
+export type SpaceTrial = 'current' | 'camera' | 'field' | 'mist' | 'arc' | 'focus' | 'arcfocus';
 
 /** 試作の霧。36m でほぼ消え、現行の境界切り替え距離を保つ。採用値ではない。 */
 export const MIST_TRIAL = { near: 20, far: 35.5 } as const;
 
 export function parseSpaceTrial(debug: boolean, value: string | null): SpaceTrial {
   if (!debug) return 'current';
-  if (value === 'camera' || value === 'field' || value === 'mist') return value;
+  if (value === 'camera' || value === 'field' || value === 'mist' || value === 'arc' || value === 'focus' || value === 'arcfocus') return value;
   return 'current';
 }
 

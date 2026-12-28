@@ -63,6 +63,7 @@ import { selectedIndexLabel } from './hud-index';
             <label>ゆらぎ <select #v (change)="setVariation(v.value)"><option value="1">あり</option><option value="0">なし</option></select></label><label>配置 <select #l (change)="setLayout(l.value)">@for (option of layouts; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>縁 <select #e [value]="edgeFinish()" (change)="setEdgeFinish(e.value)"><option value="glass">glass</option><option value="matte">matte</option></select></label>
             <label>空間 <select [value]="spaceTrial()" (change)="setSpaceTrial($any($event.target).value)">@for (option of spaceTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+            <label>点数 <select [value]="debugCount()" (change)="setDebugCount($any($event.target).value)"><option value="9">9</option><option value="13">13</option><option value="17">17</option><option value="30">30</option></select></label>
             <label>水面 <select [value]="waterTrial()" (change)="setWaterTrial($any($event.target).value)">@for (option of waterTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <button type="button" (click)="touring() ? stopTour() : startTour()">ツアー開始・停止</button><button type="button" (click)="command('previous')">前の作品</button><button type="button" (click)="command('next')">次の作品</button><button type="button" (click)="command('release')">フォーカス解除</button><span>WASD / Q・E / ドラッグ</span>
           </div>
@@ -134,6 +135,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly edgeFinish = signal<EdgeFinish>(this.debug && new URLSearchParams(window.location.search).get('edges') === 'matte' ? 'matte' : 'glass');
   readonly layouts = [{ key: 'winding' as const, label: 'S: 奥行き' }, ...(Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }))];
   readonly spaceTrial = signal('current');
+  readonly debugCount = signal('13');
   readonly waterTrial = signal('current');
   readonly waterTrials = [
     { key: 'current', label: '現行' },
@@ -145,6 +147,9 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     { key: 'camera', label: '試作: 入口カメラ' },
     { key: 'field', label: '試作: 入口の中景' },
     { key: 'mist', label: '試作: 霧の曲線' },
+    { key: 'arc', label: '試作: 弧の配置' },
+    { key: 'focus', label: '試作: 詳細の周囲' },
+    { key: 'arcfocus', label: '試作: 弧と詳細' },
   ];
   private timer?: ReturnType<typeof setTimeout>;
   private readonly activity = new AbortController();
@@ -155,11 +160,18 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     const context = canvas.getContext('webgl2', { antialias: true, stencil: true });
     if (!context) { queueMicrotask(() => this.unsupported.set(true)); return; }
     this.engine = new WhiteboxEngine(this.container.nativeElement, this.stats!.nativeElement, context, canvas);
+    if (this.debug) {
+      const engine = this.engine;
+      (window as Window & { __galleryDebug?: unknown }).__galleryDebug = {
+        focus: (index: number) => engine.focusWork(index),
+        snapshot: () => engine.getLayoutSnapshot(),
+      };
+    }
     this.engine.setMap(this.map!.nativeElement);
     this.engine.setTourListener(active => this.touring.set(active));
     this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); if (position) this.profileOpen.set(false); });
     this.engine.setZoomListener(() => this.openZoom());
-    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); });
+    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); this.debugCount.set(String(this.engine!.getDebugCount())); });
     window.addEventListener('keydown', event => {
       this.engage();
       if (event.key === 'Escape' && this.zoomUrl()) this.closeZoom();
@@ -178,9 +190,15 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   setLayout(value: string): void { if (value === 'winding' || value in LAYOUTS) { this.layout.set(value as LayoutName | 'winding'); this.engine?.setLayout(value as LayoutName | 'winding'); } }
   setVariation(value: string): void { this.engine?.setVariation(Number(value)); }
   setSpaceTrial(value: string): void {
-    if (value === 'current' || value === 'camera' || value === 'field' || value === 'mist') {
+    if (value === 'current' || value === 'camera' || value === 'field' || value === 'mist' || value === 'arc' || value === 'focus' || value === 'arcfocus') {
       this.spaceTrial.set(value);
       this.engine?.setSpaceTrial(value);
+    }
+  }
+  setDebugCount(value: string): void {
+    if (value === '9' || value === '13' || value === '17' || value === '30') {
+      this.debugCount.set(value);
+      this.engine?.setDebugCount(Number(value));
     }
   }
   setWaterTrial(value: string): void {
