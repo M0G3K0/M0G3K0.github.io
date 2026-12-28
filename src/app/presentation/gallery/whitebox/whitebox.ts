@@ -87,7 +87,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
         }
         @if (zoomUrl()) {
           @if (uiState() === 'clear') {
-            <div class="zoom zoom-clear" role="dialog" aria-modal="true" aria-label="画像の拡大">
+            <div #zoomDialog class="zoom zoom-clear" role="dialog" aria-modal="true" aria-label="画像の拡大" tabindex="-1">
               <button #zoomClose type="button" class="zoom-close" (click)="closeZoom()"><span class="hud-label">閉じる</span></button>
               <div class="zoom-view" [class.zoomed]="zoomScale() > 1" [class.maxed]="zoomScale() >= 4" [class.grabbing]="zoomGrabbing()" (wheel)="zoomWheel($event)" (pointerdown)="zoomPointerDown($event)" (pointermove)="zoomPointerMove($event)" (pointerup)="zoomPointerUp($event)" (pointercancel)="zoomPointerUp($event)" (dblclick)="toggleZoom()">
                 <img [src]="zoomUrl()" alt="選択中の作品" draggable="false" [style.transform]="'translate(' + zoomX() + 'px,' + zoomY() + 'px) scale(' + zoomScale() + ')' " (load)="onZoomPosterLoad($event)" (error)="fallbackZoomPoster()">
@@ -171,7 +171,9 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .zoom-view img { max-width:90%; max-height:70vh; transform-origin:center; -webkit-user-drag:none; user-select:none; }
     .zoom-controls { display:flex; justify-content:center; }
     .zoom-clear { background:rgba(10,16,20,.98); }
-    .zoom-clear .zoom-close { justify-self:end; margin:16px 18px 0; padding:6px 4px; background:transparent; border:0; color:#f4f7f8; cursor:pointer; }
+    .zoom-clear { outline:none; }
+    .zoom-clear .zoom-close { justify-self:end; margin:16px 18px 0; padding:6px 4px; background:transparent; border:0; color:#f4f7f8; cursor:pointer; appearance:none; -webkit-appearance:none; box-shadow:none; }
+    .zoom-clear .zoom-close:focus-visible { outline:1px solid rgba(244,247,248,.7); outline-offset:3px; }
     .zoom-clear .zoom-close .hud-label { display:inline-flex; align-items:center; min-height:28px; text-shadow:0 0 1px rgba(10,16,20,.9), 0 0 6px rgba(10,16,20,.7); }
     .zoom-clear .zoom-close .hud-label::before { content:"["; margin-right:.28em; }
     .zoom-clear .zoom-close .hud-label::after { content:"]"; margin-left:.28em; }
@@ -183,10 +185,12 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .zoom-clear .zoom-view.grabbing { cursor:grabbing; }
     .zoom-hint { margin:0; padding:8px 16px 16px; text-align:center; color:rgba(244,247,248,.62); font-size:11px; letter-spacing:.04em; }
     .zoom-keys { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+    .zoom-keys:focus-within { position:static; width:auto; height:auto; overflow:visible; clip-path:none; display:flex; justify-content:center; gap:12px; padding:0 0 16px; }
+    .zoom-clear .zoom-keys button { margin:0; padding:6px 4px; background:transparent; border:0; color:#f4f7f8; }
     .hud.zoom-open { opacity:0 !important; visibility:hidden; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
     .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
-    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .map-legend { gap:5px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .profile { right:16px; top:80px; } }
+    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .map-legend { gap:5px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .hud.focused .work-info { bottom:112px; max-width:70%; } .hud.focused .row .tour { flex-basis:100%; } .profile { right:16px; top:80px; } }
   `,
 })
 export class Whitebox implements AfterViewInit, OnDestroy {
@@ -196,6 +200,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   @ViewChild('videoPlay') private videoPlay?: ElementRef<HTMLButtonElement>;
   @ViewChild('videoClose') private videoClose?: ElementRef<HTMLButtonElement>;
   @ViewChild('zoomClose') private zoomClose?: ElementRef<HTMLButtonElement>;
+  @ViewChild('zoomDialog') private zoomDialog?: ElementRef<HTMLElement>;
   readonly unsupported = signal(false);
   readonly zoomUrl = signal<string | null>(null);
   readonly zoomScale = signal(1);
@@ -499,7 +504,8 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     if (this.uiState() === 'clear') {
       afterNextRender(() => {
         const fallback = this.container.nativeElement.querySelector('.zoom-access');
-        const target = opener && document.contains(opener) ? opener : fallback;
+        const usable = opener && opener !== document.body && opener !== document.documentElement && document.contains(opener);
+        const target = usable ? opener : fallback;
         if (target instanceof HTMLElement) target.focus();
       }, { injector: this.injector });
     }
@@ -513,12 +519,12 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     if (this.zoomScale() === 1) { this.zoomX.set(0); this.zoomY.set(0); }
   }
   private focusZoomClose(): void {
-    afterNextRender(() => this.zoomClose?.nativeElement.focus(), { injector: this.injector });
+    afterNextRender(() => this.zoomDialog?.nativeElement.focus(), { injector: this.injector });
   }
   private cycleZoomFocus(backward: boolean): void {
     const nodes = [...this.container.nativeElement.querySelectorAll<HTMLElement>('.zoom-clear button')];
     if (!nodes.length) return;
-    const index = Math.max(0, nodes.indexOf(document.activeElement as HTMLElement));
+    const index = nodes.indexOf(document.activeElement as HTMLElement);
     const next = nodes[(index + (backward ? -1 : 1) + nodes.length) % nodes.length];
     next.focus();
   }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { findPath, safeMove } from './pathfinding';
+import { retreatPathClear } from './retreat-position';
 import { focusWithNeighbors } from './focus-position';
 
 // Step 2 の操作検証用。実機で触って調整する値。
@@ -16,6 +17,7 @@ export type Command =
   | { type: 'look'; x: number; y: number }
   | { type: 'focus'; index: number }
   | { type: 'walk'; position: THREE.Vector3 }
+  | { type: 'retreat'; position: THREE.Vector3; lookAt?: THREE.Vector3; via?: THREE.Vector3 }
   | { type: 'next' | 'previous' | 'release' };
 
 export class Navigation {
@@ -97,6 +99,7 @@ export class Navigation {
         this.pitch = THREE.MathUtils.clamp(this.pitch - command.y * NAVIGATION.lookSensitivity, -NAVIGATION.pitchLimit, NAVIGATION.pitchLimit);
         break;
       case 'walk': this.walk(command.position); break;
+      case 'retreat': this.retreat(command.position, command.lookAt, command.via); break;
       case 'focus': this.focus(command.index); break;
       case 'next': if (this.boards.length) this.focus((this.selected + 1 + this.boards.length) % this.boards.length); break;
       case 'previous': if (this.boards.length) this.focus((this.selected < 0 ? 0 : this.selected - 1 + this.boards.length) % this.boards.length); break;
@@ -125,6 +128,21 @@ export class Navigation {
     this.focused = false; this.onSelectionChange(-1); this.velocity.set(0, 0, 0);
     const path = findPath(this.camera.position, position, this.boards) ?? [];
     if (path.length) this.startPath(path, this.yaw, this.pitch);
+  }
+
+  private retreat(position: THREE.Vector3, lookAt?: THREE.Vector3, via?: THREE.Vector3): void {
+    this.focused = false; this.onSelectionChange(-1); this.velocity.set(0, 0, 0);
+    const path = via ? [via.clone(), position.clone()] : [position.clone()];
+    const points = [this.camera.position, ...path];
+    if (points.slice(1).some((point, index) => !retreatPathClear(points[index], point, this.boards))) return;
+    let yaw = this.yaw, pitch = this.pitch;
+    if (lookAt) {
+      const direction = lookAt.clone().sub(position).normalize();
+      yaw = Math.atan2(-direction.x, -direction.z);
+      yaw = this.yaw + THREE.MathUtils.euclideanModulo(yaw - this.yaw + Math.PI, 2 * Math.PI) - Math.PI;
+      pitch = Math.asin(direction.y);
+    }
+    this.startPath(path, yaw, pitch);
   }
 
   private startPath(path: THREE.Vector3[], yaw: number, pitch: number): void {
