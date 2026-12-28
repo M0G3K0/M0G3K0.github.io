@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import { MIST_TRIAL } from './space-trial';
 
 export type Quality = 'high' | 'standard' | 'low';
 
@@ -18,6 +19,7 @@ export function selectQuality(dpr: number, cores: number, memory?: number): Qual
 export class Environment {
   private readonly background = new THREE.Color(MODES.light.background);
   private readonly fog = new THREE.FogExp2(this.background, MODES.light.fog);
+  private readonly mistFog = new THREE.Fog(this.background, MIST_TRIAL.near, MIST_TRIAL.far);
   private readonly skyMaterial = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: { zenith: { value: new THREE.Color('#f9fcfd') }, horizon: { value: new THREE.Color('#e7eff2') }, nadir: { value: new THREE.Color('#d0dfe5') } },
@@ -152,6 +154,9 @@ export class Environment {
     this.setQuality('standard');
   }
 
+  setMistFog(enabled: boolean): void {
+    this.scene.fog = enabled ? this.mistFog : this.fog;
+  }
   setQuality(quality: Quality): void {
     this.quality = quality;
     this.reflector.visible = quality === 'high';
