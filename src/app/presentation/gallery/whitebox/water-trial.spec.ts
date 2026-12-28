@@ -13,13 +13,19 @@ import {
   DUST_MODEST,
   FLOOR_DRIFT,
   FLOOR_MELT,
+  FLOOR_WASH,
+  MODEST_WALK_RIPPLE,
   floorDriftAttenuation,
   floorDriftPhase,
+  floorWalkRipple,
   parseDustTrial,
+  parseWalkRippleTrial,
   parseWaterLook,
   parseWaterMotion,
   parseWaterTrial,
   usesMeltLook,
+  usesSingleSampleLook,
+  usesWashLook,
   reflectionMix,
   shouldSpawnFloorRipple,
   walkRippleBandRadius,
@@ -42,20 +48,49 @@ describe('water trial', () => {
     expect(parseWaterMotion(true, 'drift')).toBe('drift');
     expect(parseWaterLook(false, 'melt')).toBe('ghost');
     expect(parseWaterLook(false, 'soft')).toBe('ghost');
+    expect(parseWaterLook(false, 'wash')).toBe('ghost');
     expect(parseWaterLook(true, null)).toBe('ghost');
     expect(parseWaterLook(true, 'melt')).toBe('melt');
     expect(parseWaterLook(true, 'soft')).toBe('soft');
+    expect(parseWaterLook(true, 'wash')).toBe('wash');
     expect(parseDustTrial(false, 'off')).toBe('current');
     expect(parseDustTrial(true, null)).toBe('current');
     expect(parseDustTrial(true, 'nearoff')).toBe('nearoff');
     expect(parseDustTrial(true, 'off')).toBe('off');
     expect(parseDustTrial(true, 'modest')).toBe('modest');
+    expect(parseWalkRippleTrial(false, 'modest')).toBe('current');
+    expect(parseWalkRippleTrial(true, null)).toBe('current');
+    expect(parseWalkRippleTrial(true, 'modest')).toBe('modest');
   });
 
   it('keeps melt and soft comparison taps far below the ghost offsets', () => {
     expect(usesMeltLook('ghost')).toBe(false);
     expect(usesMeltLook('melt')).toBe(true);
     expect(usesMeltLook('soft')).toBe(true);
+    expect(usesMeltLook('wash')).toBe(true);
+    expect(usesWashLook('melt')).toBe(false);
+    expect(usesWashLook('wash')).toBe(true);
+    expect(usesSingleSampleLook('melt')).toBe(true);
+    expect(usesSingleSampleLook('wash')).toBe(true);
+    expect(usesSingleSampleLook('soft')).toBe(false);
+    expect(FLOOR_WASH.ampX).toBeGreaterThan(FLOOR_WATER.highAmpA);
+    expect(FLOOR_WASH.ampX).toBeLessThan(0.007);
+    expect(FLOOR_WASH.ampY).toBeLessThan(FLOOR_WATER.highAmpY * 1.8);
+    expect(FLOOR_WASH.keepAway).toBeLessThan(0.12);
+    expect(FLOOR_WASH.keepContact).toBeLessThan(0.96);
+    expect(FLOOR_WASH.keepContact).toBeGreaterThan(FLOOR_WASH.keepAway);
+    expect(FLOOR_WASH.keepFar).toBeLessThan(0.25);
+    expect(FLOOR_WASH.farEnd).toBeGreaterThan(FLOOR_WASH.farStart);
+    expect(FLOOR_WASH.reachScale).toBeGreaterThan(0.55);
+    expect(FLOOR_WASH.reachScale).toBeLessThan(0.9);
+    expect(FLOOR_WASH.mirrorKeepFar).toBeLessThan(FLOOR_MELT.mirrorKeepFar);
+    expect(MODEST_WALK_RIPPLE.alpha).toBeLessThan(FLOOR_WALK_RIPPLE.alpha);
+    expect(MODEST_WALK_RIPPLE.life).toBeLessThan(FLOOR_WALK_RIPPLE.life);
+    expect(MODEST_WALK_RIPPLE.expand).toBeLessThan(FLOOR_WALK_RIPPLE.expand);
+    expect(MODEST_WALK_RIPPLE.rings).toBeLessThan(FLOOR_WALK_RIPPLE.rings);
+    expect(MODEST_WALK_RIPPLE.band[3] - MODEST_WALK_RIPPLE.band[0]).toBeLessThan(FLOOR_WALK_RIPPLE.band[3] - FLOOR_WALK_RIPPLE.band[0]);
+    expect(floorWalkRipple('current')).toBe(FLOOR_WALK_RIPPLE);
+    expect(floorWalkRipple('modest')).toBe(MODEST_WALK_RIPPLE);
     expect(FLOOR_MELT.highSoft * 2.2).toBeLessThan(FLOOR_WATER.highBlur);
     expect(FLOOR_MELT.highSoft * 2.2).toBeLessThan(FLOOR_WATER.highBlurV);
     expect(FLOOR_MELT.mirrorSoft * 1.4).toBeLessThan(FLOOR_WATER.mirrorBlur);

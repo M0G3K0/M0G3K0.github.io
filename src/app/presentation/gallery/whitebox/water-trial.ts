@@ -1,9 +1,11 @@
 export type WaterTrial = 'current' | 'ripple' | 'depth' | 'floor';
 export type WaterMotion = 'still' | 'drift';
-/** 比較用。製品と debug 既定は ghost（現行の離散タップ）。melt / soft は debug だけ。 */
-export type WaterLook = 'ghost' | 'melt' | 'soft';
+/** 比較用。製品と debug 既定は ghost（現行の離散タップ）。melt / soft / wash は debug だけ。 */
+export type WaterLook = 'ghost' | 'melt' | 'soft' | 'wash';
 /** 比較用。製品と debug 既定は現行粒子。off が完全なし。 */
 export type DustTrial = 'current' | 'nearoff' | 'off' | 'modest';
+/** 比較用。製品と debug 既定は現行の歩行波紋。modest は debug だけ。 */
+export type WalkRippleTrial = 'current' | 'modest';
 
 /** 現行の波。比較の基準値。製品プレビュー既定は floor。 */
 export const CURRENT_WATER = {
@@ -133,6 +135,21 @@ export const FLOOR_WALK_RIPPLE = {
   fadeIn: 0.16,
   rings: 4,
   color: [0.50, 0.58, 0.64] as const,
+  band: [0.655, 0.675, 0.705, 0.725] as const,
+} as const;
+
+/** 歩行波紋の控えめ比較。元の FLOOR_WALK_RIPPLE は残す。採用値ではない。 */
+export const MODEST_WALK_RIPPLE = {
+  spawnDistance: 1.05,
+  ahead: 2.4,
+  life: 1.15,
+  startScale: 1.35,
+  expand: 2.8,
+  alpha: 0.11,
+  fadeIn: 0.22,
+  rings: 2,
+  color: [0.50, 0.58, 0.64] as const,
+  band: [0.674, 0.684, 0.696, 0.706] as const,
 } as const;
 
 /** 詳細・次へ・床クリックなどの自動移動では歩行波紋を出さない。ツアーは従来どおり移動量で出す。 */
@@ -184,10 +201,43 @@ export const DUST_MODEST = {
   opacity: 0.1,
 } as const;
 
+/**
+ * melt を土台にした水面比較。単一サンプルのまま、下端と遠景を連続で溶かし、
+ * 横方向の不規則な変位で矩形の輪郭を崩す。採用値ではない。
+ */
+export const FLOOR_WASH = {
+  ampX: 0.0054,
+  ampY: 0.00135,
+  freqA: 2.15,
+  freqB: 1.37,
+  freqC: 3.41,
+  freqD: 0.83,
+  freqE: 0.61,
+  freqF: 4.07,
+  keepAway: 0.08,
+  keepContact: 0.92,
+  reachScale: 0.70,
+  reachPad: 0.42,
+  farStart: 0.38,
+  farEnd: 0.94,
+  keepFar: 0.14,
+  mirrorKeepFar: 0.02,
+  mirrorFadeEnd: 0.98,
+} as const;
+
 export function parseWaterLook(debug: boolean, value: string | null): WaterLook {
   if (!debug) return 'ghost';
-  if (value === 'melt' || value === 'soft') return value;
+  if (value === 'melt' || value === 'soft' || value === 'wash') return value;
   return 'ghost';
+}
+
+export function parseWalkRippleTrial(debug: boolean, value: string | null): WalkRippleTrial {
+  if (!debug) return 'current';
+  return value === 'modest' ? 'modest' : 'current';
+}
+
+export function floorWalkRipple(trial: WalkRippleTrial) {
+  return trial === 'modest' ? MODEST_WALK_RIPPLE : FLOOR_WALK_RIPPLE;
 }
 
 export function parseDustTrial(debug: boolean, value: string | null): DustTrial {
@@ -197,7 +247,15 @@ export function parseDustTrial(debug: boolean, value: string | null): DustTrial 
 }
 
 export function usesMeltLook(look: WaterLook): boolean {
-  return look === 'melt' || look === 'soft';
+  return look === 'melt' || look === 'soft' || look === 'wash';
+}
+
+export function usesWashLook(look: WaterLook): boolean {
+  return look === 'wash';
+}
+
+export function usesSingleSampleLook(look: WaterLook): boolean {
+  return look === 'melt' || look === 'wash';
 }
 
 export function floorDriftPhase(timeSec: number): { x: number; z: number; d: number; breath: number } {
