@@ -92,6 +92,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
             <label>空間 <select [value]="spaceTrial()" (change)="setSpaceTrial($any($event.target).value)">@for (option of spaceTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>点数 <select [value]="debugCount()" (change)="setDebugCount($any($event.target).value)"><option value="9">9</option><option value="13">13</option><option value="17">17</option><option value="30">30</option></select></label>
             <label>水面 <select [value]="waterTrial()" (change)="setWaterTrial($any($event.target).value)">@for (option of waterTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
+            <label>移動 <select [value]="moveTrial()" (change)="setMoveTrial($any($event.target).value)">@for (option of moveTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <label>画像 <select [value]="lodTrial()" (change)="setLodTrial($any($event.target).value)">@for (option of lodTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
             <button type="button" (click)="startMeasure()" [disabled]="measuring()">{{ measuring() ? '計測中…' : '30秒計測' }}</button>
             <label>HUD <select [value]="hudTrial()" (change)="setHudTrial($any($event.target).value)">@for (option of hudTrials; track option.key) { <option [value]="option.key">{{ option.label }}</option> }</select></label>
@@ -198,6 +199,14 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly spaceTrial = signal('current');
   readonly debugCount = signal('13');
   readonly waterTrial = signal('current');
+  readonly moveTrial = signal('fixed');
+  readonly moveTrials = [
+    { key: 'fixed', label: '現行: 1.8秒' },
+    { key: 'tour', label: '試作: ツアー徒歩' },
+    { key: 'all', label: '試作: 自動移動すべて徒歩' },
+    { key: 'compact', label: '試作: ツアー短縮' },
+    { key: 'far', label: '試作: 遠距離だけ短縮' },
+  ];
   readonly lodTrial = signal<LodTrial>('baseline');
   readonly lodTrials = LOD_TRIALS;
   readonly measuring = signal(false);
@@ -245,7 +254,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     this.engine.setSelectionListener((position, total, title, kind) => { this.position.set(position); this.total.set(total); this.title.set(title); this.kind.set(kind); if (position) this.profileOpen.set(false); });
     this.engine.setZoomListener(() => this.openZoom());
     this.startVideoUiLoop();
-    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); this.lodTrial.set(this.engine!.getLodTrial()); this.debugCount.set(String(this.engine!.getDebugCount())); });
+    queueMicrotask(() => { this.quality.set(this.engine!.initialQuality); this.spaceTrial.set(this.engine!.getSpaceTrial()); this.waterTrial.set(this.engine!.getWaterTrial()); this.moveTrial.set(this.engine!.getMoveTrial()); this.lodTrial.set(this.engine!.getLodTrial()); this.debugCount.set(String(this.engine!.getDebugCount())); });
     window.addEventListener('keydown', event => {
       this.engage();
       if (event.key === 'Escape' && this.videoViewing()) { this.closeVideoMock(); return; }
@@ -281,6 +290,12 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     if (value === '9' || value === '13' || value === '17' || value === '30') {
       this.debugCount.set(value);
       this.engine?.setDebugCount(Number(value));
+    }
+  }
+  setMoveTrial(value: string): void {
+    if (value === 'fixed' || value === 'tour' || value === 'all' || value === 'compact' || value === 'far') {
+      this.moveTrial.set(value);
+      this.engine?.setMoveTrial(value);
     }
   }
   setWaterTrial(value: string): void {
