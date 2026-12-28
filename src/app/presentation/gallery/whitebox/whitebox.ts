@@ -13,7 +13,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
   selector: 'app-whitebox',
   imports: [RouterLink],
   template: `
-    <main #container class="whitebox" [class.video-viewing]="videoViewing()" (pointermove)="wake()" (pointerdown)="engage()" (keydown)="engage()" aria-label="3Dギャラリー">
+    <main #container class="whitebox" [class.video-viewing]="videoViewing()" [class.video-nav-ready]="showNavPlay()" (pointermove)="wake()" (pointerdown)="engage()" (keydown)="engage()" aria-label="3Dギャラリー">
       @if (unsupported()) {
         <div class="fallback"><p>この環境では WebGL2 を利用できません。</p><a routerLink="/">現行ギャラリーへ</a></div>
       } @else {
@@ -41,7 +41,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
                 <button type="button" class="pill" (click)="command('next')" aria-label="次の作品"><span class="hud-label">NEXT ›</span></button>
                 @if (showNavPlay()) {
                   <button #videoPlay type="button" class="video-play video-play-nav" (click)="openVideoMock($event)" aria-label="動画を再生">
-                    <span class="video-play-ring">▶ PLAY</span>
+                    <span class="hud-label">▶ PLAY</span>
                   </button>
                 }
                 <button type="button" class="zoom-access" (click)="openZoom()" aria-label="Enlarge image">ZOOM</button>

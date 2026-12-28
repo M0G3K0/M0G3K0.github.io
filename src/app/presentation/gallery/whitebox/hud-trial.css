@@ -49,9 +49,16 @@
 .hud.hud-trial-bracket .hud-label::before { content: "["; margin-right: 0.28em; }
 .hud.hud-trial-bracket .hud-label::after { content: "]"; margin-left: 0.28em; }
 
-.hud.hud-trial-bracket button.tour .hud-label {
+.hud.hud-trial-bracket button.tour .hud-label,
+.hud.hud-trial-bracket .video-play-nav .hud-label {
   color: #122028;
   font-weight: 650;
+}
+
+.hud.hud-trial-bracket .video-play-nav:hover .hud-label {
+  color: #122028;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
 .hud.hud-trial-bracket button.about .hud-label {
