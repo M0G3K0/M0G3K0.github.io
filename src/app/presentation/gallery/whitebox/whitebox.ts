@@ -48,6 +48,9 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
                   </button>
                 }
                 <button type="button" class="zoom-access" (click)="openZoom()" aria-label="Enlarge image">ZOOM</button>
+                @if (uiState() === 'clear') {
+                  <button type="button" class="pill tour" (click)="touring() ? stopTour() : startTour()"><span class="hud-label">{{ touring() ? '■ STOP' : '▶ TOUR FROM HERE' }}</span></button>
+                }
               }
               @if (!position()) {
                 <button type="button" class="pill tour" (click)="touring() ? stopTour() : startTour()"><span class="hud-label">{{ touring() ? '■ STOP' : '▶ TOUR' }}</span></button>
@@ -554,7 +557,11 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     event.preventDefault();
     this.zoomScale.update(scale => Math.max(1, Math.min(4, scale + (event.deltaY < 0 ? 0.25 : -0.25))));
   }
-  startTour(): void { this.dismissVideoMock(); this.engine?.startTour(); }
+  startTour(): void {
+    this.dismissVideoMock();
+    if (this.uiState() === 'clear') this.engine?.startTour(this.position() ? this.position() - 1 : 0, this.tourEnd());
+    else this.engine?.startTour();
+  }
   stopTour(): void { this.dismissVideoMock(); this.engine?.stopTour(); }
   command(type: 'next' | 'previous' | 'release'): void { this.dismissVideoMock(); this.engine?.command({ type }); }
   ngOnDestroy(): void { this.activity.abort(); clearTimeout(this.timer); cancelAnimationFrame(this.videoFrame); this.engine?.cancelPerfMeasure('left'); this.engine?.dispose(); }

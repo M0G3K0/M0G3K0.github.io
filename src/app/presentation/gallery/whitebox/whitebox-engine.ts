@@ -234,7 +234,14 @@ export class WhiteboxEngine {
     listener(0, this.activeBoards.length, '', '');
   }
   setTourListener(listener: (active: boolean) => void): void { this.navigation.setTourListener(listener); }
-  startTour(): void { this.navigation.startTour(); }
+  startTour(fromIndex?: number, end?: TourEndTrial): void {
+    if (this.uiState === 'clear') {
+      const start = fromIndex ?? (this.selected >= 0 ? this.selected : 0);
+      this.navigation.startTour(start, end ?? this.tourEnd);
+      return;
+    }
+    this.navigation.startTour();
+  }
   stopTour(): void { this.navigation.stopTour(); }
   setLayout(name: LayoutName | 'winding'): void { this.layout = name; this.rebuildLayout(); }
   setSpaceTrial(trial: SpaceTrial): void { this.spaceTrial = trial; this.environment.setMistFog(trial === 'mist'); this.resetView(); }

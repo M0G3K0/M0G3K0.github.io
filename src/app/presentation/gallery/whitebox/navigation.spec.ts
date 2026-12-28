@@ -155,6 +155,25 @@ describe('Navigation', () => {
     navigation.update(0.016);
     expect(camera.position.distanceTo(moving)).toBeGreaterThan(0);
   });
+  it('starts from the current board and can stop after one loop', () => {
+    const { camera, board, navigation } = setup();
+    const second = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    second.position.set(6, 1.25, 0); second.updateMatrixWorld();
+    const third = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    third.position.set(12, 1.25, 0); third.updateMatrixWorld();
+    navigation.setBoards([board, second, third]);
+    navigation.command({ type: 'focus', index: 2 });
+    for (let i = 0; i < 40; i++) navigation.update(0.05);
+    navigation.startTour(2, 'loop');
+    expect(navigation.isTouring()).toBe(true);
+    for (let i = 0; i < 110; i++) navigation.update(0.05);
+    expect(camera.position.x).toBeCloseTo(0, 1);
+    for (let i = 0; i < 110; i++) navigation.update(0.05);
+    expect(camera.position.x).toBeCloseTo(6, 1);
+    for (let i = 0; i < 70; i++) navigation.update(0.05);
+    expect(navigation.isTouring()).toBe(false);
+    expect(camera.position.x).toBeCloseTo(6, 1);
+  });
   it('tours boards in order, dwells, and stops at the end', () => {
     const { camera, board, navigation } = setup();
     const second = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));

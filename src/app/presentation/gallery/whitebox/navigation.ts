@@ -32,6 +32,8 @@ export class Navigation {
   private path: THREE.Vector3[] = [];
   private touring = false;
   private dwell = 0;
+  private tourOrigin = 0;
+  private tourEnd: 'last' | 'loop' = 'last';
   private onSelectionChange: (index: number) => void = () => {};
   private onTourChange: (active: boolean) => void = () => {};
 
@@ -45,12 +47,16 @@ export class Navigation {
     this.transition = undefined;
     this.focused = false;
   }
-  startTour(): void {
+  startTour(fromIndex = 0, end: 'last' | 'loop' = 'last'): void {
     if (!this.boards.length) { this.stopTour(); return; }
+    const index = Math.max(0, Math.min(this.boards.length - 1, fromIndex));
     this.touring = true;
     this.dwell = 0;
+    this.tourOrigin = index;
+    this.tourEnd = end;
     this.onTourChange(true);
-    this.focus(0);
+    if (this.selected === index && this.focused && !this.transition) return;
+    this.focus(index);
   }
   stopTour(): void {
     if (!this.touring) return;
@@ -162,7 +168,11 @@ export class Navigation {
       this.dwell += dt;
       if (this.dwell >= NAVIGATION.tourDwell) {
         this.dwell = 0;
-        if (this.selected + 1 < this.boards.length) this.focus(this.selected + 1);
+        const next = (this.selected + 1) % this.boards.length;
+        if (this.tourEnd === 'loop') {
+          if (this.selected < 0 || next === this.tourOrigin) this.stopTour();
+          else this.focus(next);
+        } else if (this.selected + 1 < this.boards.length) this.focus(this.selected + 1);
         else this.stopTour();
       }
     }
