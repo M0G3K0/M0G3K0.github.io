@@ -23,6 +23,7 @@ export function guideReviewOptions(params: URLSearchParams) {
     continuous,
     cue: continuous && (cue === 'turn' || cue === 'arm' || cue === 'lead') ? cue : null,
     asset: !world ? 'guide-review-red-panda.glb'
+      : model === 'approved' ? 'red-panda-hikako-final.glb'
       : model === 'cheeks' ? 'guide-review-red-panda-cheeks.glb'
       : model === 'fuller' ? 'guide-review-red-panda-fuller.glb'
       : 'guide-review-red-panda.glb',

@@ -15,6 +15,13 @@ describe('world guide motion', () => {
       .toBe(`guide-review-red-panda-${shape}.glb`);
   });
 
+  it('loads the approved GLB only for its explicit world comparison', () => {
+    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guideModel=approved')).asset)
+      .toBe('red-panda-hikako-final.glb');
+    expect(guideReviewOptions(new URLSearchParams('guideModel=approved')).asset)
+      .toBe('guide-review-red-panda.glb');
+  });
+
   it.each([1, -1])('peeks behind the upper-right corner from camera side %s', side => {
     const board = new THREE.Mesh(new THREE.PlaneGeometry(4, 2));
     board.position.set(2, 1, -5);
