@@ -21,7 +21,7 @@ export function guideReviewOptions(params: URLSearchParams) {
   return {
     world,
     continuous,
-    cue: continuous && (cue === 'turn' || cue === 'arm') ? cue : null,
+    cue: continuous && (cue === 'turn' || cue === 'arm' || cue === 'lead') ? cue : null,
     asset: !world ? 'guide-review-red-panda.glb'
       : model === 'cheeks' ? 'guide-review-red-panda-cheeks.glb'
       : model === 'fuller' ? 'guide-review-red-panda-fuller.glb'
