@@ -447,7 +447,7 @@ export class Environment {
   }
 
   private usesSurfaceSwell(): boolean {
-    return this.waterTrial === 'floor' && this.waterMotion === 'swell';
+    return this.waterTrial === 'floor' && (this.waterMotion === 'swell' || this.waterMotion === 'swell-refined');
   }
 
   private ensureWashUniforms(material: THREE.ShaderMaterial): void {
@@ -474,7 +474,7 @@ export class Environment {
       positions[i].set(board.position.x, board.position.z);
       axes[i].set(Math.cos(board.rotation.y), -Math.sin(board.rotation.y));
       halves[i] = size.width * 0.5;
-      reaches[i] = size.height * FLOOR_WASH.reachScale + FLOOR_WASH.reachPad;
+      reaches[i] = (size.height * FLOOR_WASH.reachScale + FLOOR_WASH.reachPad) * (this.waterMotion === 'swell-refined' ? 0.85 : 1);
     }
   }
 
@@ -555,7 +555,8 @@ export class Environment {
     if (usesFloorDepth(this.waterTrial)) fragment = fragment.replace('varying vec4 vUv;', 'varying vec4 vUv;\n\t\tvarying vec3 waterWorld;');
     if (this.waterTrial === 'floor' && usesWashLook(this.waterLook)) {
       // 比較用 contact は板直下の減衰開始だけを 20cm 遅らせ、終点と反射量は維持。
-      const fadeStart = this.waterLook === 'contact' ? FLOOR_WASH.contactFadeStart : FLOOR_WASH.fadeStart;
+      const fadeStart = this.waterMotion === 'swell-refined' ? 0.30
+        : this.waterLook === 'contact' ? FLOOR_WASH.contactFadeStart : FLOOR_WASH.fadeStart;
       fragment = fragment.replace('varying vec3 waterWorld;', `varying vec3 waterWorld;
 		uniform float washBoardCount;
 		uniform vec2 washBoards[30];
@@ -577,7 +578,7 @@ export class Environment {
     }
     if (this.waterTrial === 'floor') {
       const surfaceShade = swell
-        ? ' waterColor += swellLight(waterWorld.xz, waterTime, distance(cameraPosition.xz, waterWorld.xz));'
+        ? ` waterColor += ${this.waterMotion === 'swell-refined' ? '1.28 * ' : ''}swellLight(waterWorld.xz, waterTime, distance(cameraPosition.xz, waterWorld.xz));`
         : '';
       const driftShade = drift
         ? ` float driftDist = clamp(distance(cameraPosition.xz, waterWorld.xz) / ${FLOOR_WATER.fadeDistance.toFixed(1)}, 0.0, 1.0); float driftAtten = mix(${FLOOR_DRIFT.nearAtten.toFixed(2)}, ${FLOOR_DRIFT.farAtten.toFixed(2)}, driftDist); float driftBreath = ${FLOOR_DRIFT.breathMin.toFixed(2)} + ${FLOOR_DRIFT.breathAmp.toFixed(2)} * (0.5 + 0.5 * sin(waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodBreath).toFixed(6)})); float driftSheen = 0.5 + 0.5 * sin(waterWorld.x * 0.31 + waterWorld.z * 0.19 + waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodD).toFixed(6)}); float driftLift = 0.5 + 0.5 * sin(waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodBreath).toFixed(6)} + waterWorld.z * 0.11 + waterWorld.x * 0.04); waterColor *= mix(1.0, 1.0 - ${FLOOR_DRIFT.floorBreath.toFixed(3)} + ${FLOOR_DRIFT.floorBreath.toFixed(3)} * driftLift, driftAtten); waterColor += vec3(${FLOOR_DRIFT.sheen.toFixed(3)}) * driftSheen * driftBreath * driftAtten * (1.0 - driftDist);`
@@ -614,7 +615,7 @@ export class Environment {
     const swell = this.usesSurfaceSwell();
     const timeDecl = drift || swell ? '\nuniform float waterTime;' : '';
     const surfaceShade = swell
-      ? ' diffuseColor.rgb += swellLight(waterWorld.xz, waterTime, distance(cameraPosition.xz, waterWorld.xz));'
+      ? ` diffuseColor.rgb += ${this.waterMotion === 'swell-refined' ? '1.28 * ' : ''}swellLight(waterWorld.xz, waterTime, distance(cameraPosition.xz, waterWorld.xz));`
       : '';
     const driftFloor = drift
       ? ` float waterDist = waterDistance; float atten = mix(${FLOOR_DRIFT.nearAtten.toFixed(2)}, ${FLOOR_DRIFT.farAtten.toFixed(2)}, waterDist); float breath = ${FLOOR_DRIFT.breathMin.toFixed(2)} + ${FLOOR_DRIFT.breathAmp.toFixed(2)} * (0.5 + 0.5 * sin(waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodBreath).toFixed(6)})); float sheen = 0.5 + 0.5 * sin(waterWorld.x * 0.31 + waterWorld.z * 0.19 + waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodD).toFixed(6)}); float lift = 0.5 + 0.5 * sin(waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodBreath).toFixed(6)} + waterWorld.z * 0.11 + waterWorld.x * 0.04); diffuseColor.rgb *= mix(1.0, 1.0 - ${FLOOR_DRIFT.floorBreath.toFixed(3)} + ${FLOOR_DRIFT.floorBreath.toFixed(3)} * lift, atten); diffuseColor.rgb += vec3(${FLOOR_DRIFT.sheen.toFixed(3)}) * sheen * breath * atten * (1.0 - waterDistance);`
@@ -676,6 +677,7 @@ export class Environment {
             ${bands}
             sampledDiffuseColor.a *= feather * bands;
             ${vertical}
+            ${washMirror && this.waterMotion === 'swell-refined' ? 'sampledDiffuseColor.a *= smoothstep(0.19, 0.88, vMapUv.y);' : ''}
             ${fade}
             diffuseColor *= sampledDiffuseColor;
           #endif`);
