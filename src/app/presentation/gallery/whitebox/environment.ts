@@ -193,7 +193,7 @@ export class Environment {
   private walkRippleTrial: WalkRippleTrial = 'current';
   private waterTime = 0;
   private waterClockLast = 0;
-  private floorUniforms: { waterTime?: { value: number } } | null = null;
+  private readonly floorWaterTime = { value: 0 };
   private readonly mirrorUniforms: { waterTime?: { value: number } }[] = [];
   private readonly reflectorVertex: string;
   private readonly reflectorFragment: string;
@@ -212,9 +212,8 @@ export class Environment {
     this.floorMaterial.customProgramCacheKey = () => `floor-${this.waterTrial}-${this.waterMotion}-${this.waterLook}`;
     this.floorMaterial.onBeforeCompile = shader => {
       this.patchFloor(shader);
-      if (this.usesFloorDrift()) {
-        shader.uniforms['waterTime'] = { value: this.waterTime };
-        this.floorUniforms = shader.uniforms;
+      if (this.usesFloorDrift() || this.usesSurfaceSwell()) {
+        shader.uniforms['waterTime'] = this.floorWaterTime;
       }
     };
     // 床の範囲だけに鏡像を描き、実際の板による深度遮蔽は維持する。
@@ -317,7 +316,6 @@ export class Environment {
 
   setWaterTrial(trial: WaterTrial): void {
     this.waterTrial = trial;
-    this.floorUniforms = null;
     this.mirrorUniforms.length = 0;
     this.applyReflectorTrial();
     this.floorMaterial.needsUpdate = true;
@@ -359,7 +357,6 @@ export class Environment {
       this.floorRippleAges.fill(this.floorRippleSpec().life);
       this.rippleInitialized = false;
     }
-    this.floorUniforms = null;
     this.mirrorUniforms.length = 0;
     this.applyReflectorTrial();
     this.floorMaterial.needsUpdate = true;
@@ -371,7 +368,6 @@ export class Environment {
   setWaterLook(look: WaterLook): void {
     if (this.waterLook === look) return;
     this.waterLook = look;
-    this.floorUniforms = null;
     this.mirrorUniforms.length = 0;
     this.applyReflectorTrial();
     this.floorMaterial.needsUpdate = true;
@@ -485,7 +481,7 @@ export class Environment {
   private syncWaterTime(): void {
     const reflectorMaterial = this.reflector.material as THREE.ShaderMaterial;
     if (reflectorMaterial.uniforms['waterTime']) reflectorMaterial.uniforms['waterTime'].value = this.waterTime;
-    if (this.floorUniforms?.waterTime) this.floorUniforms.waterTime.value = this.waterTime;
+    this.floorWaterTime.value = this.waterTime;
     this.mirrorUniforms.forEach(uniforms => {
       if (uniforms.waterTime) uniforms.waterTime.value = this.waterTime;
     });
