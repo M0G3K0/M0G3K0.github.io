@@ -429,6 +429,7 @@ export class WhiteboxEngine {
   command(command: Command): void {
     if (this.paused) return;
     if (command.type === 'walk') this.guideReview?.noteManualWalk();
+    if (command.type === 'release' && this.isFocusSettled()) this.guideReview?.noteBack();
     if (command.type !== 'move' || command.x || command.y || command.z) this.retreatContext = undefined;
     if (command.type === 'release' && this.uiState === 'clear' && this.backTrial === 'pull' && this.isFocusSettled()) {
       const board = this.activeBoards[this.selected];
@@ -522,6 +523,7 @@ export class WhiteboxEngine {
       const work = artwork?.userData['workIndex'];
       this.guideReview.update(delta, {
         blocked: this.paused || document.hidden || this.navigation.isTouring() || this.navigation.isTransitioning(),
+        touring: this.navigation.isTouring(),
         manualWalk: this.navigation.isManualWalking() && !this.navigation.isTouring(),
         paused: this.paused || document.hidden,
         artwork,

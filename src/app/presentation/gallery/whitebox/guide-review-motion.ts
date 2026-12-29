@@ -16,9 +16,12 @@ export interface GuidePath {
 export function guideReviewOptions(params: URLSearchParams) {
   const world = params.get('guideMotion') === 'world';
   const model = params.get('guideModel');
+  const continuous = world && params.get('guideFollow') === 'continuous';
+  const cue = params.get('guideCue');
   return {
     world,
-    continuous: world && params.get('guideFollow') === 'continuous',
+    continuous,
+    cue: continuous && (cue === 'turn' || cue === 'arm') ? cue : null,
     asset: !world ? 'guide-review-red-panda.glb'
       : model === 'cheeks' ? 'guide-review-red-panda-cheeks.glb'
       : model === 'fuller' ? 'guide-review-red-panda-fuller.glb'
