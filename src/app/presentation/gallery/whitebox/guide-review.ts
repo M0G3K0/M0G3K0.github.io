@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { leadEnvelope, leadPosition, planGuideLead, type GuideLead } from './guide-lead';
 import { GuideCue, GUIDE_CUE_DURATION } from './guide-cue';
-import { GuideFlight } from './guide-flight';
+import { GuideFlight, clearsGuideCamera } from './guide-flight';
 import { GuideFollow } from './guide-follow';
 import { boardDimensions } from './board-dimensions';
 import { guideFollowSlot, guideSlot, overlaps, type GuidePhase, type PeekDelay } from './guide-review-placement';
@@ -30,6 +30,8 @@ export class GuideReview {
   private lead?: GuideLead;
   private previousYaw = 0;
   private readonly follow: GuideFollow | GuideFlight;
+  private berth?: THREE.Vector3;
+  private berthCheck = 0;
   private wingAmplitude = 0.18;
   private readonly followRotation = new THREE.Quaternion();
   private readonly wings: { bone: THREE.Object3D; rest: THREE.Quaternion; side: number }[] = [];
@@ -65,7 +67,7 @@ export class GuideReview {
     private readonly delay: PeekDelay,
     private readonly options: ReturnType<typeof guideReviewOptions>,
   ) {
-    this.follow = options.flight ? new GuideFlight() : new GuideFollow();
+    this.follow = options.flight ? new GuideFlight(options.companion) : new GuideFollow();
     if (options.cue === 'lead') this.cue.arm(0, 'entry');
     this.label = document.createElement('div');
     this.label.className = 'guide-review-note';
@@ -351,7 +353,10 @@ export class GuideReview {
     const cueTime = this.cue.active ? this.elapsed - this.cue.active.started : 0;
     const envelope = activeLead ? leadEnvelope(activeLead, cueTime) : undefined;
     const flight = this.follow instanceof GuideFlight ? this.follow : undefined;
-    const destination = this.cue.active ? undefined : target?.to;
+    const scale = Math.min(112, Math.max(64, width * 0.19)) / height
+      * 2 * 4.2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 0.68;
+    const destination = this.cue.active ? undefined : this.options.companion
+      ? this.companionBerth(angularSpeed, width, height, boards, hud, scale) : target?.to;
     const movement = activeLead && envelope ? 'drift' : this.follow instanceof GuideFlight
       ? this.follow.update(destination, this.camera.position, dt, angularSpeed)
       : this.follow.update(destination, dt, angularSpeed);
@@ -379,8 +384,6 @@ export class GuideReview {
     else this.followRotation.slerp(orientation, 1 - Math.exp(-4 * dt));
     this.root.quaternion.copy(this.followRotation);
     if (flight && cueTarget) flight.yaw = new THREE.Euler().setFromQuaternion(this.followRotation, 'YXZ').y;
-    const scale = Math.min(112, Math.max(64, width * 0.19)) / height
-      * 2 * 4.2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 0.68;
     this.root.scale.setScalar(scale);
     this.wave?.stop();
     this.poseCue(cueTarget, strength, turn, envelope?.arm);
@@ -404,6 +407,66 @@ export class GuideReview {
     this.container.dataset['guideReviewState'] = this.root.visible ? 'follow' : 'hidden';
     this.container.dataset['guideFollowState'] = movement;
     this.container.dataset['guideFollowMask'] = reason;
+  }
+
+  private companionBerth(
+    angularSpeed: number, width: number, height: number,
+    boards: THREE.Mesh[], hud: ScreenRect[], scale: number,
+  ): THREE.Vector3 | undefined {
+    if (angularSpeed > 2.4) {
+      this.berth = undefined;
+      this.berthCheck = this.elapsed + 0.16;
+      return;
+    }
+    if (this.elapsed < this.berthCheck) return this.berth;
+    this.berthCheck = this.elapsed + 0.20;
+    const camera = this.camera;
+    const position = this.follow.position;
+    const view = camera.matrixWorldInverse;
+    const projection = camera.projectionMatrix;
+    const yaw = this.follow instanceof GuideFlight ? this.follow.yaw : 0;
+    const padded = this.bounds.clone().expandByScalar(0.14);
+    // Reserve room for the model turning and bobbing at the berth.
+    const radius = Math.max(
+      Math.hypot(padded.min.x, padded.min.z), Math.hypot(padded.min.x, padded.max.z),
+      Math.hypot(padded.max.x, padded.min.z), Math.hypot(padded.max.x, padded.max.z),
+    ) * scale;
+    const obstacles = hud.concat(boards.flatMap(board => {
+      const area = board.userData['fadeOpacity'] >= 0.08 && this.boardRect(board, width, height);
+      return area ? [area] : [];
+    }));
+    const valid = (candidate: THREE.Vector3) => {
+      const center = candidate.clone().applyMatrix4(view);
+      if (center.z + radius > -2.85 || center.z < -6.4) return false;
+      const corners = [-radius, radius].flatMap(x => [padded.min.y, padded.max.y].flatMap(y =>
+        [-radius, radius].map(z => new THREE.Vector3(x, y * scale, z).add(center).applyMatrix4(projection))));
+      const rect = rectFromNdcCorners(corners, width, height);
+      return rect.left >= 10 && rect.top >= 14 && rect.left + rect.width <= width - 10
+        && rect.top + rect.height <= height - 18 && !obstacles.some(area => overlaps(rect, area, 4));
+    };
+    const routeSafe = (candidate: THREE.Vector3) => clearsGuideCamera(position, candidate, camera.position);
+    // Keep a satisfactory world position or destination as the camera pans around it.
+    if (valid(position)) this.berth = position.clone();
+    else if (!this.berth || !valid(this.berth)) {
+      const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      let best = Infinity;
+      this.berth = undefined;
+      for (const depth of [3.7, 4.6, 5.7]) {
+        for (const x of [0.17, 0.32, 0.5, 0.68, 0.83]) {
+          for (const y of [0.22, 0.35, 0.49, 0.64, 0.76]) {
+            const candidate = new THREE.Vector3(
+              (x * 2 - 1) * depth * tan * camera.aspect, (1 - y * 2) * depth * tan, -depth,
+            ).applyMatrix4(camera.matrixWorld);
+            if (candidate.y < 0.8 || candidate.y > 4.1 || !valid(candidate)) continue;
+            const heading = Math.atan2(candidate.x - position.x, candidate.z - position.z);
+            const cost = candidate.distanceTo(position) + Math.abs(angleDelta(yaw, heading)) * 0.55
+              + (routeSafe(candidate) ? 0 : 4) + Math.abs(depth - 4.6) * 0.3 + Math.abs(x - 0.5) * -0.65;
+            if (cost < best) { this.berth = candidate; best = cost; }
+          }
+        }
+      }
+    }
+    return this.berth;
   }
 
   private followMask(boards: THREE.Mesh[], hud: ScreenRect[], width: number, height: number, padding = 0, edgeSafe = false): string {
@@ -584,6 +647,8 @@ export class GuideReview {
     delete this.container.dataset['guideLeadStage'];
     delete this.container.dataset['guideCueState'];
     delete this.container.dataset['guideCueWork'];
+    this.berth = undefined;
+    this.berthCheck = 0;
     delete this.container.dataset['guideFollowState'];
     delete this.container.dataset['guideFollowMask'];
   }

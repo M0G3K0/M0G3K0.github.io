@@ -52,4 +52,17 @@ describe('guide flight comparison', () => {
     for (let i = 0; i < 5; i++) flight.update(v(3, 4), v(0, 0), 0.05, 0);
     expect(flight.position.equals(from)).toBe(true);
   });
+
+  it('brakes in the same world position range when a companion berth disappears', () => {
+    const flight = new GuideFlight(true);
+    const eye = v(0, 0), goal = v(4, 5);
+    flight.seed(v(1, 5), Math.PI / 2);
+    for (let i = 0; i < 9; i++) flight.update(goal, eye, 0.05, 0);
+    const moving = flight.position.clone();
+    expect(moving.x).toBeGreaterThan(1);
+    for (let i = 0; i < 30; i++) flight.update(undefined, eye, 0.05, 0);
+    expect(flight.position.x).toBeGreaterThan(moving.x);
+    expect(flight.position.x - moving.x).toBeLessThan(0.4);
+    expect(flight.position.distanceTo(goal)).toBeGreaterThan(1);
+  });
 });

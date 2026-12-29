@@ -47,6 +47,8 @@ export class GuideFlight {
   private reconsider = 0;
   private resting = 0.21;
 
+  constructor(private readonly companion = false) {}
+
   seed(position: THREE.Vector3, yaw = this.yaw): void {
     this.position.copy(position);
     this.yaw = yaw;
@@ -60,17 +62,21 @@ export class GuideFlight {
   }
 
   update(target: THREE.Vector3 | undefined, eye: THREE.Vector3, dt: number, angularSpeed: number) {
-    this.hold = angularSpeed > 2.4 ? 0.32 : Math.max(0, this.hold - dt);
+    this.hold = angularSpeed > 2.4 ? (this.companion ? 0.18 : 0.32) : Math.max(0, this.hold - dt);
     this.reconsider -= dt;
     if (this.hold || (this.goal && !clearsGuideCamera(this.position, this.goal, eye))) {
       this.goal = this.destination = undefined;
     }
+    if (this.companion && (!target || this.position.distanceTo(target) <= 0.55)
+      && this.destination && (!target || this.destination.distanceTo(target) > 0.75)) {
+      this.goal = this.destination = undefined;
+    }
     const berthReached = !this.goal || this.position.distanceTo(this.goal) < 0.055;
     if (!this.hold && this.reconsider <= 0 && target && this.position.distanceTo(target) > 0.55
-      && (berthReached || !this.destination || this.destination.distanceTo(target) > 1.5)) {
+      && (berthReached || !this.destination || this.destination.distanceTo(target) > (this.companion ? 0.75 : 1.5))) {
       this.goal = nextGuideWaypoint(this.position, target, eye);
       this.destination = this.goal ? target.clone() : undefined;
-      this.reconsider = 0.48;
+      this.reconsider = this.companion ? 0.24 : 0.48;
     }
 
     const delta = this.goal?.clone().sub(this.position);
@@ -85,7 +91,7 @@ export class GuideFlight {
     this.resting = stopped && !approaching ? this.resting + dt : 0;
     const viewerYaw = Math.atan2(eye.x - this.position.x, eye.z - this.position.z);
     const desiredYaw = approaching ? destinationYaw : this.resting > 0.20 ? viewerYaw : this.yaw;
-    const yawRate = approaching ? 3.6 : 1.65;
+    const yawRate = approaching ? (this.companion ? 4.2 : 3.6) : 1.65;
     if (aligned || stopped) {
       this.yaw += THREE.MathUtils.clamp(angleDelta(this.yaw, desiredYaw), -yawRate * dt, yawRate * dt);
     }
