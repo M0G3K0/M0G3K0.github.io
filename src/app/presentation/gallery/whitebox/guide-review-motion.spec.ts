@@ -4,8 +4,15 @@ import { coveredOverlap, guidePathFraction, guideReviewOptions, peekPose } from 
 
 describe('world guide motion', () => {
   it('uses the world staging and optional text only when explicitly selected', () => {
-    expect(guideReviewOptions(new URLSearchParams())).toEqual({ world: false, continuous: false, cue: null, hint: true, asset: 'guide-review-red-panda.glb' });
-    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guideHint=0'))).toEqual({ world: true, continuous: false, cue: null, hint: false, asset: 'guide-review-red-panda.glb' });
+    expect(guideReviewOptions(new URLSearchParams())).toEqual({ world: false, continuous: false, flight: false, cue: null, hint: true, asset: 'guide-review-red-panda.glb' });
+    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guideHint=0'))).toEqual({ world: true, continuous: false, flight: false, cue: null, hint: false, asset: 'guide-review-red-panda.glb' });
+  });
+
+  it('keeps the flight comparison opt-in and scoped to continuous world following', () => {
+    const params = 'guideMotion=world&guideFollow=continuous';
+    expect(guideReviewOptions(new URLSearchParams(params)).flight).toBe(false);
+    expect(guideReviewOptions(new URLSearchParams(params + '&guideFlight=1')).flight).toBe(true);
+    expect(guideReviewOptions(new URLSearchParams('guideFlight=1')).flight).toBe(false);
   });
 
   it.each(['cheeks', 'fuller'])('loads the %s model only for the world comparison', shape => {

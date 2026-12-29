@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { leadEnvelope, leadPosition, planGuideLead, type GuideLead } from './guide-lead';
 import { GuideCue, GUIDE_CUE_DURATION } from './guide-cue';
+import { GuideFlight } from './guide-flight';
 import { GuideFollow } from './guide-follow';
 import { boardDimensions } from './board-dimensions';
 import { guideFollowSlot, guideSlot, overlaps, type GuidePhase, type PeekDelay } from './guide-review-placement';
@@ -28,7 +29,7 @@ export class GuideReview {
   private cueArm?: string;
   private lead?: GuideLead;
   private previousYaw = 0;
-  private readonly follow = new GuideFollow();
+  private readonly follow: GuideFollow | GuideFlight;
   private wingAmplitude = 0.18;
   private readonly followRotation = new THREE.Quaternion();
   private readonly wings: { bone: THREE.Object3D; rest: THREE.Quaternion; side: number }[] = [];
@@ -64,6 +65,7 @@ export class GuideReview {
     private readonly delay: PeekDelay,
     private readonly options: ReturnType<typeof guideReviewOptions>,
   ) {
+    this.follow = options.flight ? new GuideFlight() : new GuideFollow();
     if (options.cue === 'lead') this.cue.arm(0, 'entry');
     this.label = document.createElement('div');
     this.label.className = 'guide-review-note';
@@ -191,6 +193,14 @@ export class GuideReview {
     }
     if (!this.model || blocked || (!this.options.continuous && (moved || turned))) { this.hide(); return; }
 
+    const peekState = frame.artwork
+      ? !this.delay || frame.eligibleWork < 0 ? 'ineligible'
+        : this.peekUntil > this.elapsed ? 'active'
+          : this.greeted.has(frame.eligibleWork) ? 'greeted'
+            : this.quiet < this.delay ? 'quiet' : 'ready'
+      : undefined;
+    if (peekState) this.container.dataset['guidePeekState'] = peekState;
+    else delete this.container.dataset['guidePeekState'];
     const phase = this.desiredPhase(frame);
     if (!phase) { this.hide(); return; }
     const { clientWidth: width, clientHeight: height } = this.container;
@@ -226,6 +236,7 @@ export class GuideReview {
     }
     if (worldMotion) {
       if (phase === 'peek' && (!frame.artwork || frame.artwork.userData['fadeOpacity'] < 0.99)) {
+        this.container.dataset['guidePeekState'] = 'fade';
         this.hide();
         return;
       }
@@ -238,7 +249,11 @@ export class GuideReview {
         makeGuidePath(frame.artwork, slot, this.camera, width, height, this.bounds, above);
       let path = this.path ?? candidate(false);
       if (!this.path && !clear(path) && phase === 'peek') path = candidate(true);
-      if (!clear(path)) { this.hide(); return; }
+      if (!clear(path)) {
+        if (phase === 'peek') this.container.dataset['guidePeekState'] = 'safe-path';
+        this.hide();
+        return;
+      }
       this.path = path;
     } else if (!slot) { this.hide(); return; }
 
@@ -286,7 +301,7 @@ export class GuideReview {
     const scale = slot.width * worldPerPixel * 0.72;
     this.root.scale.setScalar(scale);
     if (phase === 'entrance' && this.options.continuous) {
-      this.follow.seed(position);
+      this.follow.seed(position, this.camera.rotation.y - 0.14);
       this.followRotation.copy(this.root.quaternion);
     }
     this.clip.setFromNormalAndCoplanarPoint(
@@ -328,19 +343,22 @@ export class GuideReview {
     if (!this.follow.seeded) {
       if (!target) { this.hide(); return; }
       // A first appearance may enter from the side. Subsequent movements retain this position.
-      this.follow.seed(target.from);
+      this.follow.seed(target.from, this.camera.rotation.y - 0.21);
       this.followRotation.copy(target.rotation);
     }
     const activeLead = this.cue.active ? this.lead : undefined;
     if (!activeLead) this.lead = undefined;
     const cueTime = this.cue.active ? this.elapsed - this.cue.active.started : 0;
     const envelope = activeLead ? leadEnvelope(activeLead, cueTime) : undefined;
-    const movement = activeLead && envelope ? 'drift'
-      : this.follow.update(this.cue.active ? undefined : target?.to, dt, angularSpeed);
+    const flight = this.follow instanceof GuideFlight ? this.follow : undefined;
+    const destination = this.cue.active ? undefined : target?.to;
+    const movement = activeLead && envelope ? 'drift' : this.follow instanceof GuideFlight
+      ? this.follow.update(destination, this.camera.position, dt, angularSpeed)
+      : this.follow.update(destination, dt, angularSpeed);
     if (activeLead && envelope) this.follow.seed(leadPosition(activeLead, envelope.motion));
     const t = this.elapsed;
     this.root.position.copy(this.follow.position);
-    this.root.position.y += Math.sin(t * 4.4) * 0.055;
+    this.root.position.y += flight ? flight.lift + Math.sin(t * 3.3) * 0.024 : Math.sin(t * 4.4) * 0.055;
     const facing = this.camera.position.clone().sub(this.root.position);
     const viewerYaw = Math.atan2(facing.x, facing.z);
     const strength = envelope?.lift ?? (cueTarget ? Math.min(
@@ -350,14 +368,17 @@ export class GuideReview {
     const targetVector = cueTarget?.position.clone().sub(this.root.position);
     const turn = targetVector
       ? THREE.MathUtils.clamp(angleDelta(viewerYaw, Math.atan2(targetVector.x, targetVector.z)), -1.05, 1.05) : 0;
-    const yaw = viewerYaw + turn * strength;
+    const yaw = flight && !cueTarget ? flight.yaw : viewerYaw + turn * strength;
     this.root.position.y += activeLead?.kind === 'beside' ? 0.04 * strength : 0.10 * strength;
     if (activeLead?.kind === 'in-place' || activeLead?.kind === 'toward') {
       this.root.position.y += Math.sin(Math.PI * Math.min(1, cueTime / 0.68)) * 0.13;
     }
-    const orientation = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.sin(t * 4.4) * 0.09, yaw, 0));
-    this.followRotation.slerp(orientation, 1 - Math.exp(-4 * dt));
+    const pitch = flight && !cueTarget ? flight.pitch : Math.sin(t * 4.4) * 0.09;
+    const orientation = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, flight && !cueTarget ? 'YXZ' : 'XYZ'));
+    if (flight && !cueTarget) this.followRotation.copy(orientation);
+    else this.followRotation.slerp(orientation, 1 - Math.exp(-4 * dt));
     this.root.quaternion.copy(this.followRotation);
+    if (flight && cueTarget) flight.yaw = new THREE.Euler().setFromQuaternion(this.followRotation, 'YXZ').y;
     const scale = Math.min(112, Math.max(64, width * 0.19)) / height
       * 2 * 4.2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 0.68;
     this.root.scale.setScalar(scale);
@@ -396,6 +417,9 @@ export class GuideReview {
     if (nearest > -0.9) return 'near-camera';
     const rect = rectFromNdcCorners(corners.map(p => p.applyMatrix4(this.camera.projectionMatrix)), width, height);
     if (!overlaps(rect, { left: 0, top: 0, width, height }, 0)) return 'offscreen';
+    if (this.options.flight && (nearest > -1.95 || (nearest > -3.2 && rect.top + rect.height > height - 14))) {
+      return 'near-camera';
+    }
     if (edgeSafe && (rect.left < 10 || rect.top < 14 || rect.left + rect.width > width - 10
       || rect.top + rect.height > height - 14)) return 'edge';
     if (hud.some(area => overlaps(rect, area, 3))) return 'hud';
