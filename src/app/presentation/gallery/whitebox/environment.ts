@@ -57,6 +57,19 @@ const SURFACE_SWELL_GLSL = `
     return d * vec2(mix(b-a, e-c, u.y), mix(c-a, e-b, u.x));
   }
 
+  float crossRipple(vec2 p, float t) {
+    vec2 q = p * vec2(0.40, 5.4) + vec2(0.13, -0.82) * t;
+    vec2 i = floor(q);
+    vec2 f = smoothstep(0.0, 1.0, fract(q));
+    return mix(mix(swellHash(i), swellHash(i + vec2(1,0)), f.x),
+               mix(swellHash(i + vec2(0,1)), swellHash(i + vec2(1,1)), f.x), f.y);
+  }
+
+  vec3 crossRippleLight(vec2 p, float t, float distanceXZ) {
+    float light = (crossRipple(p, t) - 0.5) * 0.022;
+    return vec3(light * (1.0 - smoothstep(4.0, 17.0, distanceXZ)));
+  }
+
   vec3 swellLight(vec2 p, float t, float distanceXZ) {
     mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
     vec2 broadScale = vec2(0.46, 1.04);
@@ -108,7 +121,7 @@ function washDisplace(drift: boolean): string {
   return ` float washA = sin(waterWorld.x * ${FLOOR_WASH.freqA.toFixed(2)} + waterWorld.z * ${FLOOR_WASH.freqB.toFixed(2)}${phaseX}); float washB = sin(waterWorld.z * ${FLOOR_WASH.freqC.toFixed(2)} - waterWorld.x * ${FLOOR_WASH.freqD.toFixed(2)}${phaseZ}); float washC = sin(waterWorld.x * ${FLOOR_WASH.freqE.toFixed(2)} + waterWorld.z * ${FLOOR_WASH.freqF.toFixed(2)}${phaseD}); waveUv.x += (washA + 0.55 * washB + 0.28 * washC) * ${FLOOR_WASH.ampX} * vUv.w; waveUv.y += (washB * 0.42 + washC * 0.22) * ${FLOOR_WASH.ampY} * vUv.w;`;
 }
 
-function floorReflectorSample(drift: boolean, look: WaterLook): string {
+function floorReflectorSample(drift: boolean, look: WaterLook, refined: boolean): string {
   const freqX = (FLOOR_WATER.highFreqA / 180).toFixed(3);
   const freqZ = (FLOOR_WATER.highFreqY / 220).toFixed(3);
   const swayZ = (FLOOR_WATER.highFreqB / 240).toFixed(3);
@@ -116,6 +129,9 @@ function floorReflectorSample(drift: boolean, look: WaterLook): string {
   const swayD = (FLOOR_WATER.highFreqA / 260).toFixed(3);
   const base = floorReflectorBase(look);
   const wash = usesWashLook(look) ? washDisplace(drift) : '';
+  if (refined) {
+    return `vec4 waveUv = vUv; float crossWave = crossRipple(waterWorld.xz, waterTime); waveUv.x += (crossWave - 0.5) * 0.009 * vUv.w; vec4 base = ${base};`;
+  }
   if (!drift) {
     return `vec4 waveUv = vUv; float wave = sin(waterWorld.x * ${freqX} + waterWorld.z * ${freqZ}); float sway = sin(waterWorld.z * ${swayZ}) + 0.45 * sin(waterWorld.x * ${swayX} + waterWorld.z * ${swayD}); waveUv.y += wave * ${FLOOR_WATER.highAmpY} * vUv.w; waveUv.x += sway * ${FLOOR_WATER.highAmpA} * vUv.w;${wash} vec4 base = ${base};`;
   }
@@ -194,7 +210,6 @@ export class Environment {
   private waterTime = 0;
   private waterClockLast = 0;
   private readonly floorWaterTime = { value: 0 };
-  private readonly mirrorUniforms: { waterTime?: { value: number } }[] = [];
   private readonly reflectorVertex: string;
   private readonly reflectorFragment: string;
 
@@ -297,9 +312,8 @@ export class Environment {
       material.customProgramCacheKey = () => `mirror-${this.waterTrial}-${this.waterMotion}-${this.waterLook}`;
       material.onBeforeCompile = shader => {
         this.patchMirror(shader);
-        if (this.usesFloorDrift()) {
-          shader.uniforms['waterTime'] = { value: this.waterTime };
-          this.mirrorUniforms.push(shader.uniforms);
+        if (this.usesFloorDrift() || (this.usesSurfaceSwell() && this.waterMotion === 'swell-refined')) {
+          shader.uniforms['waterTime'] = this.floorWaterTime;
         }
       };
       material.stencilWrite = true;
@@ -316,7 +330,6 @@ export class Environment {
 
   setWaterTrial(trial: WaterTrial): void {
     this.waterTrial = trial;
-    this.mirrorUniforms.length = 0;
     this.applyReflectorTrial();
     this.floorMaterial.needsUpdate = true;
     this.mirrorMaterials.forEach(material => {
@@ -357,7 +370,6 @@ export class Environment {
       this.floorRippleAges.fill(this.floorRippleSpec().life);
       this.rippleInitialized = false;
     }
-    this.mirrorUniforms.length = 0;
     this.applyReflectorTrial();
     this.floorMaterial.needsUpdate = true;
     this.mirrorMaterials.forEach(material => { material.needsUpdate = true; });
@@ -368,7 +380,6 @@ export class Environment {
   setWaterLook(look: WaterLook): void {
     if (this.waterLook === look) return;
     this.waterLook = look;
-    this.mirrorUniforms.length = 0;
     this.applyReflectorTrial();
     this.floorMaterial.needsUpdate = true;
     this.mirrorMaterials.forEach(material => { material.needsUpdate = true; });
@@ -474,7 +485,7 @@ export class Environment {
       positions[i].set(board.position.x, board.position.z);
       axes[i].set(Math.cos(board.rotation.y), -Math.sin(board.rotation.y));
       halves[i] = size.width * 0.5;
-      reaches[i] = (size.height * FLOOR_WASH.reachScale + FLOOR_WASH.reachPad) * (this.waterMotion === 'swell-refined' ? 0.85 : 1);
+      reaches[i] = (size.height * FLOOR_WASH.reachScale + FLOOR_WASH.reachPad) * (this.waterMotion === 'swell-refined' ? 0.94 : 1);
     }
   }
 
@@ -482,9 +493,6 @@ export class Environment {
     const reflectorMaterial = this.reflector.material as THREE.ShaderMaterial;
     if (reflectorMaterial.uniforms['waterTime']) reflectorMaterial.uniforms['waterTime'].value = this.waterTime;
     this.floorWaterTime.value = this.waterTime;
-    this.mirrorUniforms.forEach(uniforms => {
-      if (uniforms.waterTime) uniforms.waterTime.value = this.waterTime;
-    });
   }
 
   getRippleSnapshot(): {
@@ -527,7 +535,7 @@ export class Environment {
     const blur = this.waterTrial === 'floor' ? FLOOR_WATER.highBlur : wave.highBlur;
     const drift = this.usesFloorDrift();
     const waveLine = this.waterTrial === 'floor'
-      ? floorReflectorSample(drift, this.waterLook)
+      ? floorReflectorSample(drift, this.waterLook, this.waterMotion === 'swell-refined')
       : horizontal
         ? `vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.y += (sin(y * ${wave.highFreqA}.0) * ${wave.highAmpY} + sin(y * ${wave.highFreqB}.0) * ${wave.highAmpB}) * vUv.w; waveUv.x += sin(y * ${wave.highFreqY}.0) * ${wave.highAmpA} * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${blur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${blur} * vUv.w, 0.0, 0.0, 0.0))) / 4.0;`
         : `vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.x += (sin(y * ${CURRENT_WATER.highFreqA}.0) * ${CURRENT_WATER.highAmpA} + sin(y * ${CURRENT_WATER.highFreqB}.0) * ${CURRENT_WATER.highAmpB}) * vUv.w; waveUv.y += sin(y * ${CURRENT_WATER.highFreqY}.0) * ${CURRENT_WATER.highAmpY} * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${CURRENT_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${CURRENT_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0))) / 4.0;`;
@@ -549,13 +557,13 @@ export class Environment {
         : this.waterTrial === 'floor' && usesMeltLook(this.waterLook)
           ? ` * mix(${FLOOR_MELT.keepNear.toFixed(2)}, 1.0, smoothstep(${FLOOR_MELT.fadeStart.toFixed(2)}, ${FLOOR_MELT.fadeEnd.toFixed(2)}, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)))`
           : '';
-      blend = `mix( mix( color * vec3(${spec.floorNear.join(', ')}), color * vec3(${spec.floorFar.join(', ')}), smoothstep(${spec.fadeStartFloor.toFixed(2)}, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)) ), ${reflection}, (${reflectionMixExpr})${meltKeep} ) + ${glint}`;
+      blend = `mix( mix( color * vec3(${spec.floorNear.join(', ')}), color * vec3(${spec.floorFar.join(', ')}), smoothstep(${spec.fadeStartFloor.toFixed(2)}, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)) ), ${reflection}, (${reflectionMixExpr})${meltKeep}${this.waterTrial === 'floor' && this.waterMotion === 'swell-refined' ? ' * mix(0.80, 1.0, crossWave)' : ''} ) + ${glint}`;
     }
     let fragment = this.reflectorFragment.replace('vec4 base = texture2DProj( tDiffuse, vUv );', waveLine).replace('blendOverlay( base.rgb, color )', blend);
     if (usesFloorDepth(this.waterTrial)) fragment = fragment.replace('varying vec4 vUv;', 'varying vec4 vUv;\n\t\tvarying vec3 waterWorld;');
     if (this.waterTrial === 'floor' && usesWashLook(this.waterLook)) {
       // 比較用 contact は板直下の減衰開始だけを 20cm 遅らせ、終点と反射量は維持。
-      const fadeStart = this.waterMotion === 'swell-refined' ? 0.30
+      const fadeStart = this.waterMotion === 'swell-refined' ? 0.39
         : this.waterLook === 'contact' ? FLOOR_WASH.contactFadeStart : FLOOR_WASH.fadeStart;
       fragment = fragment.replace('varying vec3 waterWorld;', `varying vec3 waterWorld;
 		uniform float washBoardCount;
@@ -578,7 +586,7 @@ export class Environment {
     }
     if (this.waterTrial === 'floor') {
       const surfaceShade = swell
-        ? ` waterColor += ${this.waterMotion === 'swell-refined' ? '1.28 * ' : ''}swellLight(waterWorld.xz, waterTime, distance(cameraPosition.xz, waterWorld.xz));`
+        ? ` waterColor += ${this.waterMotion === 'swell-refined' ? '1.42 * ' : ''}swellLight(waterWorld.xz, waterTime, distance(cameraPosition.xz, waterWorld.xz));${this.waterMotion === 'swell-refined' ? ' waterColor += crossRippleLight(waterWorld.xz, waterTime, distance(cameraPosition.xz, waterWorld.xz));' : ''}`
         : '';
       const driftShade = drift
         ? ` float driftDist = clamp(distance(cameraPosition.xz, waterWorld.xz) / ${FLOOR_WATER.fadeDistance.toFixed(1)}, 0.0, 1.0); float driftAtten = mix(${FLOOR_DRIFT.nearAtten.toFixed(2)}, ${FLOOR_DRIFT.farAtten.toFixed(2)}, driftDist); float driftBreath = ${FLOOR_DRIFT.breathMin.toFixed(2)} + ${FLOOR_DRIFT.breathAmp.toFixed(2)} * (0.5 + 0.5 * sin(waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodBreath).toFixed(6)})); float driftSheen = 0.5 + 0.5 * sin(waterWorld.x * 0.31 + waterWorld.z * 0.19 + waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodD).toFixed(6)}); float driftLift = 0.5 + 0.5 * sin(waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodBreath).toFixed(6)} + waterWorld.z * 0.11 + waterWorld.x * 0.04); waterColor *= mix(1.0, 1.0 - ${FLOOR_DRIFT.floorBreath.toFixed(3)} + ${FLOOR_DRIFT.floorBreath.toFixed(3)} * driftLift, driftAtten); waterColor += vec3(${FLOOR_DRIFT.sheen.toFixed(3)}) * driftSheen * driftBreath * driftAtten * (1.0 - driftDist);`
@@ -615,7 +623,7 @@ export class Environment {
     const swell = this.usesSurfaceSwell();
     const timeDecl = drift || swell ? '\nuniform float waterTime;' : '';
     const surfaceShade = swell
-      ? ` diffuseColor.rgb += ${this.waterMotion === 'swell-refined' ? '1.28 * ' : ''}swellLight(waterWorld.xz, waterTime, distance(cameraPosition.xz, waterWorld.xz));`
+      ? ` diffuseColor.rgb += ${this.waterMotion === 'swell-refined' ? '1.42 * ' : ''}swellLight(waterWorld.xz, waterTime, distance(cameraPosition.xz, waterWorld.xz));${this.waterMotion === 'swell-refined' ? ' diffuseColor.rgb += crossRippleLight(waterWorld.xz, waterTime, distance(cameraPosition.xz, waterWorld.xz));' : ''}`
       : '';
     const driftFloor = drift
       ? ` float waterDist = waterDistance; float atten = mix(${FLOOR_DRIFT.nearAtten.toFixed(2)}, ${FLOOR_DRIFT.farAtten.toFixed(2)}, waterDist); float breath = ${FLOOR_DRIFT.breathMin.toFixed(2)} + ${FLOOR_DRIFT.breathAmp.toFixed(2)} * (0.5 + 0.5 * sin(waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodBreath).toFixed(6)})); float sheen = 0.5 + 0.5 * sin(waterWorld.x * 0.31 + waterWorld.z * 0.19 + waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodD).toFixed(6)}); float lift = 0.5 + 0.5 * sin(waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodBreath).toFixed(6)} + waterWorld.z * 0.11 + waterWorld.x * 0.04); diffuseColor.rgb *= mix(1.0, 1.0 - ${FLOOR_DRIFT.floorBreath.toFixed(3)} + ${FLOOR_DRIFT.floorBreath.toFixed(3)} * lift, atten); diffuseColor.rgb += vec3(${FLOOR_DRIFT.sheen.toFixed(3)}) * sheen * breath * atten * (1.0 - waterDistance);`
@@ -632,9 +640,10 @@ export class Environment {
       ? `float mirrorDistance = clamp(distance(cameraPosition.xz, waterMirrorWorld.xz) / ${depth.fadeDistance.toFixed(1)}, 0.0, 1.0); sampledDiffuseColor.a *= mix(${(depth.mirrorOpacityNear / CURRENT_WATER.mirrorOpacity).toFixed(3)}, ${(depth.mirrorOpacityFar / CURRENT_WATER.mirrorOpacity).toFixed(3)}, smoothstep(${depth.fadeStartMirror.toFixed(2)}, 1.0, mirrorDistance));`
       : '';
     const drift = this.usesFloorDrift();
+    const refined = this.usesSurfaceSwell() && this.waterMotion === 'swell-refined';
     if (depth) {
       shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 waterMirrorWorld;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nwaterMirrorWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 waterMirrorWorld;${drift ? '\nuniform float waterTime;' : ''}`);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 waterMirrorWorld;${drift || refined ? '\nuniform float waterTime;' : ''}${refined ? SURFACE_SWELL_GLSL : ''}`);
     } else if (drift) {
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float waterTime;');
     }
@@ -668,16 +677,16 @@ export class Environment {
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
           #ifdef USE_MAP
             vec2 waterUv = vMapUv;
-            waterUv.x += sin(waterUv.y * ${wave.mirrorFreqA}.0 + sin(waterUv.y * 17.0)${mirrorPhase}) * ${wave.mirrorAmpA} + sin(waterUv.y * ${wave.mirrorFreqB}.0) * ${wave.mirrorAmpB};
-            waterUv.y = (waterUv.y - 0.5) * 0.84 + 0.5 + sin(waterUv.y * ${wave.mirrorFreqY}.0) * ${wave.mirrorAmpY};
+            ${refined ? 'float crossWave = crossRipple(waterMirrorWorld.xz, waterTime); waterUv.x += (crossWave - 0.5) * 0.048;' : `waterUv.x += sin(waterUv.y * ${wave.mirrorFreqA}.0 + sin(waterUv.y * 17.0)${mirrorPhase}) * ${wave.mirrorAmpA} + sin(waterUv.y * ${wave.mirrorFreqB}.0) * ${wave.mirrorAmpB};
+            waterUv.y = (waterUv.y - 0.5) * 0.84 + 0.5 + sin(waterUv.y * ${wave.mirrorFreqY}.0) * ${wave.mirrorAmpY};`}
             ${mirrorDrift}
-            ${washMirrorUv}
+            ${refined ? '' : washMirrorUv}
             ${sample}
             ${feather}
-            ${bands}
-            sampledDiffuseColor.a *= feather * bands;
+            ${refined ? '' : bands}
+            sampledDiffuseColor.a *= feather * ${refined ? 'mix(0.76, 1.0, crossWave)' : 'bands'};
             ${vertical}
-            ${washMirror && this.waterMotion === 'swell-refined' ? 'sampledDiffuseColor.a *= smoothstep(0.19, 0.88, vMapUv.y);' : ''}
+            ${washMirror && this.waterMotion === 'swell-refined' ? 'sampledDiffuseColor.a *= smoothstep(0.10, 0.78, vMapUv.y);' : ''}
             ${fade}
             diffuseColor *= sampledDiffuseColor;
           #endif`);
