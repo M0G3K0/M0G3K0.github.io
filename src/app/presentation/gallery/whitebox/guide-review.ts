@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { leadEnvelope, leadPosition, planGuideLead, type GuideLead } from './guide-lead';
 import { GuideCue, GUIDE_CUE_DURATION } from './guide-cue';
-import { GuideFollow } from './guide-follow';
+import { GuideFollow, GuideHeading } from './guide-follow';
 import { boardDimensions } from './board-dimensions';
 import { guideFollowSlot, guideSlot, overlaps, type GuidePhase, type PeekDelay } from './guide-review-placement';
 import { coveredOverlap, guidePathFraction, makeGuidePath, type GuidePath, type guideReviewOptions } from './guide-review-motion';
@@ -29,6 +29,7 @@ export class GuideReview {
   private lead?: GuideLead;
   private previousYaw = 0;
   private readonly follow = new GuideFollow();
+  private readonly guideHeading = new GuideHeading();
   private wingAmplitude = 0.18;
   private readonly followRotation = new THREE.Quaternion();
   private readonly wings: { bone: THREE.Object3D; rest: THREE.Quaternion; side: number }[] = [];
@@ -286,6 +287,7 @@ export class GuideReview {
     const scale = slot.width * worldPerPixel * 0.72;
     this.root.scale.setScalar(scale);
     if (phase === 'entrance' && this.options.continuous) {
+      this.guideHeading.reset();
       this.follow.seed(position);
       this.followRotation.copy(this.root.quaternion);
     }
@@ -355,8 +357,16 @@ export class GuideReview {
     if (activeLead?.kind === 'in-place' || activeLead?.kind === 'toward') {
       this.root.position.y += Math.sin(Math.PI * Math.min(1, cueTime / 0.68)) * 0.13;
     }
-    const orientation = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.sin(t * 4.4) * 0.09, yaw, 0));
-    this.followRotation.slerp(orientation, 1 - Math.exp(-4 * dt));
+    const pitch = Math.sin(t * 4.4) * 0.09;
+    if (this.options.travelHeading && !this.cue.active) {
+      const current = new THREE.Euler().setFromQuaternion(this.followRotation, 'YXZ').y;
+      const heading = this.guideHeading.update(current, this.follow.travelYaw, viewerYaw, dt);
+      this.followRotation.setFromEuler(new THREE.Euler(pitch, heading, 0, 'YXZ'));
+    } else {
+      this.guideHeading.reset();
+      const orientation = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0));
+      this.followRotation.slerp(orientation, 1 - Math.exp(-4 * dt));
+    }
     this.root.quaternion.copy(this.followRotation);
     const scale = Math.min(112, Math.max(64, width * 0.19)) / height
       * 2 * 4.2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 0.68;
@@ -555,6 +565,7 @@ export class GuideReview {
     this.root.visible = false;
     this.label.hidden = true;
     this.phase = undefined;
+    this.guideHeading.reset();
     this.path = undefined;
     this.container.dataset['guideReviewState'] = 'hidden';
     delete this.container.dataset['guideLeadStage'];

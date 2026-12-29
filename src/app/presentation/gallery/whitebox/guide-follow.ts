@@ -9,6 +9,11 @@ export class GuideFollow {
   private turnHold = 0;
   seeded = false;
 
+  get travelYaw(): number | undefined {
+    const { x, z } = this.velocity;
+    return x * x + z * z >= 0.12 ** 2 ? Math.atan2(x, z) : undefined;
+  }
+
   seed(position: THREE.Vector3): void {
     this.position.copy(position);
     this.goal.copy(position);
@@ -28,5 +33,23 @@ export class GuideFollow {
     this.velocity.lerp(delta.multiplyScalar(3.3).clampLength(0, GUIDE_FOLLOW_SPEED), 1 - Math.exp(-5 * dt));
     this.position.addScaledVector(this.velocity, dt);
     return this.turnHold > 0 ? 'turn-hold' : 'drift';
+  }
+}
+
+/** Orient the model from measured horizontal velocity, independently of its trajectory. */
+export class GuideHeading {
+  private quiet = 0;
+
+  update(yaw: number, travelYaw: number | undefined, viewerYaw: number, dt: number): number {
+    this.quiet = travelYaw === undefined ? this.quiet + dt : 0;
+    if (travelYaw === undefined && this.quiet < 0.22) return yaw;
+    const target = travelYaw ?? viewerYaw;
+    const difference = THREE.MathUtils.euclideanModulo(target - yaw + Math.PI, 2 * Math.PI) - Math.PI;
+    const step = (travelYaw === undefined ? 2.5 : 8) * dt;
+    return yaw + THREE.MathUtils.clamp(difference, -step, step);
+  }
+
+  reset(): void {
+    this.quiet = 0;
   }
 }

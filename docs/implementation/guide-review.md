@@ -61,3 +61,7 @@ world 案に `&guideFollow=continuous` を追加すると、自由探索中に�
 world 案に `&guideModel=approved` を加えると、12月29日承認版を表示する。従来の `cheeks`、`fuller`、モデル指定なしも比較できる。動作の指定は引き続き `guideFollow`、`guideCue`、`guideReview` で選べる。
 
 `img/red-panda-hikako-final.glb` は承認済みの原本と同じ203,920バイト。SHA-256 は `205c0e6203ce53a78a39976bf0099b847ccb6276fe6fb97b9942c0c6f01d0bea`。4メッシュ、2,041三角形、22関節、`wave` を含む。拡大フィルターは Nearest、縮小は Nearest Mipmap Nearest。既存の読み込み・演出をそのまま適用する。
+
+## 追従中の向きだけを比べる
+
+既存の world・連続追従のデバッグURLに `guideHeading=travel` を加えると、元の追従の位置・速度を使い、水平速度の向きへ体を回す。停止後は短く間をおいてユーザーへ振り向く。表示判定は従来どおりで、投影には実際の体の向きを反映する。案内の仕草、入口、覗きは既存演出を使う。パラメータを外すと従来の向きに戻る。

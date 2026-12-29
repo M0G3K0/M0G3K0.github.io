@@ -21,6 +21,7 @@ export function guideReviewOptions(params: URLSearchParams) {
   return {
     world,
     continuous,
+    travelHeading: continuous && params.get('guideHeading') === 'travel',
     cue: continuous && (cue === 'turn' || cue === 'arm' || cue === 'lead') ? cue : null,
     asset: !world ? 'guide-review-red-panda.glb'
       : model === 'approved' ? 'red-panda-hikako-final.glb'
