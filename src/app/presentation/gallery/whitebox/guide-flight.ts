@@ -17,6 +17,22 @@ export function clearsGuideCamera(from: THREE.Vector3, to: THREE.Vector3, eye: T
   return (x + at * dx) ** 2 + (z + at * dz) ** 2 >= CAMERA_CLEARANCE ** 2;
 }
 
+
+function nextGuideWaypoint(from: THREE.Vector3, to: THREE.Vector3, eye: THREE.Vector3): THREE.Vector3 | undefined {
+  if (clearsGuideCamera(from, to, eye)) return to.clone();
+  const x = from.x - eye.x, z = from.z - eye.z;
+  const distance = Math.hypot(x, z);
+  if (distance < 0.001) return;
+  const yaw = Math.atan2(x, z);
+  const radius = Math.max(CAMERA_CLEARANCE + 1.25, distance);
+  // Take a short outward step or a waypoint around the viewer. Reassess at the next berth.
+  const turn = distance < CAMERA_CLEARANCE ? [0] : [-Math.PI / 4, Math.PI / 4];
+  return turn.map(offset => new THREE.Vector3(
+    eye.x + Math.sin(yaw + offset) * radius, from.y, eye.z + Math.cos(yaw + offset) * radius,
+  )).filter(waypoint => clearsGuideCamera(from, waypoint, eye))
+    .sort((a, b) => a.distanceTo(to) - b.distanceTo(to))[0];
+}
+
 /** Hold destinations in world space while the camera moves or the guide turns. */
 export class GuideFlight {
   readonly position = new THREE.Vector3();
@@ -25,6 +41,7 @@ export class GuideFlight {
   pitch = 0;
   lift = 0;
   private goal?: THREE.Vector3;
+  private destination?: THREE.Vector3;
   private speed = 0;
   private hold = 0;
   private reconsider = 0;
@@ -34,7 +51,7 @@ export class GuideFlight {
     this.position.copy(position);
     this.yaw = yaw;
     this.seeded = true;
-    this.goal = undefined;
+    this.goal = this.destination = undefined;
     this.speed = 0;
     this.hold = 0;
     this.reconsider = 0;
@@ -45,14 +62,14 @@ export class GuideFlight {
   update(target: THREE.Vector3 | undefined, eye: THREE.Vector3, dt: number, angularSpeed: number) {
     this.hold = angularSpeed > 2.4 ? 0.32 : Math.max(0, this.hold - dt);
     this.reconsider -= dt;
-    if (this.hold || !target || (this.goal && !clearsGuideCamera(this.position, this.goal, eye))) {
-      this.goal = undefined;
+    if (this.hold || (this.goal && !clearsGuideCamera(this.position, this.goal, eye))) {
+      this.goal = this.destination = undefined;
     }
-    if (!this.hold && this.reconsider <= 0 && target
-      && (!this.goal || this.goal.distanceTo(target) > 0.9)
-      && this.position.distanceTo(target) > 0.55
-      && clearsGuideCamera(this.position, target, eye)) {
-      this.goal = target.clone();
+    const berthReached = !this.goal || this.position.distanceTo(this.goal) < 0.055;
+    if (!this.hold && this.reconsider <= 0 && target && this.position.distanceTo(target) > 0.55
+      && (berthReached || !this.destination || this.destination.distanceTo(target) > 1.5)) {
+      this.goal = nextGuideWaypoint(this.position, target, eye);
+      this.destination = this.goal ? target.clone() : undefined;
       this.reconsider = 0.48;
     }
 

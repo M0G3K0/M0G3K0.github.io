@@ -5,7 +5,7 @@ import { clearsGuideCamera, GuideFlight } from './guide-flight';
 describe('guide flight comparison', () => {
   const v = (x: number, z: number) => new THREE.Vector3(x, 0, z);
 
-  it('waits in world space when the shortest segment crosses the viewer', () => {
+  it('detours without shortening camera clearance when the direct segment crosses the viewer', () => {
     const flight = new GuideFlight();
     const from = v(-4, 0);
     flight.seed(from);
@@ -13,8 +13,11 @@ describe('guide flight comparison', () => {
     expect(clearsGuideCamera(from, v(4, 0), eye)).toBe(false);
     expect(clearsGuideCamera(v(1, 0), v(3, 0), eye)).toBe(true);
     expect(clearsGuideCamera(v(1, 0), v(-4, 0), eye)).toBe(false);
-    for (let i = 0; i < 50; i++) flight.update(v(4, 0), eye, 0.05, 0);
-    expect(flight.position.equals(from)).toBe(true);
+    for (let i = 0; i < 400; i++) {
+      flight.update(v(4, 0), eye, 0.05, 0);
+      expect(flight.position.distanceTo(eye)).toBeGreaterThanOrEqual(2.8 - 1e-8);
+    }
+    expect(flight.position.distanceTo(v(4, 0))).toBeLessThan(0.06);
   });
 
   it('turns before accelerating and stops before turning back to the viewer', () => {
