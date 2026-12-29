@@ -46,6 +46,8 @@ describe('water trial', () => {
     expect(parseWaterMotion(false, 'drift')).toBe('still');
     expect(parseWaterMotion(true, null)).toBe('still');
     expect(parseWaterMotion(true, 'drift')).toBe('drift');
+    expect(parseWaterMotion(true, 'swell')).toBe('swell');
+    expect(parseWaterMotion(false, 'swell')).toBe('still');
     expect(parseWaterLook(false, 'ghost')).toBe('contact');
     expect(parseWaterLook(false, 'wash')).toBe('contact');
     expect(parseWaterLook(true, null)).toBe('contact');

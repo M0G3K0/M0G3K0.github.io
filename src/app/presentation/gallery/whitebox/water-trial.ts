@@ -1,5 +1,5 @@
 export type WaterTrial = 'current' | 'ripple' | 'depth' | 'floor';
-export type WaterMotion = 'still' | 'drift';
+export type WaterMotion = 'still' | 'drift' | 'swell';
 export type WaterLook = 'ghost' | 'melt' | 'soft' | 'wash' | 'contact';
 export type DustTrial = 'current' | 'nearoff' | 'off' | 'modest';
 export type WalkRippleTrial = 'current' | 'modest';
@@ -149,6 +149,15 @@ export const MODEST_WALK_RIPPLE = {
   band: [0.674, 0.684, 0.696, 0.706] as const,
 } as const;
 
+/** 水面の陰影比較で使う、同時に一つだけの柔らかい歩行波紋。 */
+export const SWELL_WALK_RIPPLE = {
+  ...MODEST_WALK_RIPPLE,
+  spawnDistance: 1.25,
+  alpha: 0.075,
+  rings: 1,
+  band: [0.66, 0.683, 0.695, 0.72] as const,
+} as const;
+
 /** 詳細・次へ・床クリックなどの自動移動では歩行波紋を出さない。ツアーは従来どおり移動量で出す。 */
 export function shouldSpawnFloorRipple(touring: boolean, transitioning: boolean): boolean {
   return touring || !transitioning;
@@ -179,7 +188,7 @@ export function parseWaterTrial(debug: boolean, value: string | null): WaterTria
 
 export function parseWaterMotion(debug: boolean, value: string | null): WaterMotion {
   if (!debug) return 'still';
-  return value === 'drift' ? 'drift' : 'still';
+  return value === 'drift' || value === 'swell' ? value : 'still';
 }
 
 /** 縦に溶ける反射。追加の render pass は使わない。採用値ではない。 */
