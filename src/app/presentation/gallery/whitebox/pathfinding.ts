@@ -54,22 +54,24 @@ function routeLength(from: THREE.Vector3, points: THREE.Vector3[]): number {
   return length;
 }
 
-function reachable(from: THREE.Vector3, points: THREE.Vector3[], boards: THREE.Mesh[]): boolean {
+type SegmentClear = (from: THREE.Vector3, to: THREE.Vector3) => boolean;
+
+function reachable(from: THREE.Vector3, points: THREE.Vector3[], segmentClear: SegmentClear): boolean {
   let current = from;
   for (const point of points) {
-    if (!clear(current, point, boards)) return false;
+    if (!segmentClear(current, point)) return false;
     current = point;
   }
   return true;
 }
 
-function simplify(from: THREE.Vector3, path: THREE.Vector3[], boards: THREE.Mesh[]): THREE.Vector3[] {
+function simplify(from: THREE.Vector3, path: THREE.Vector3[], segmentClear: SegmentClear): THREE.Vector3[] {
   const out: THREE.Vector3[] = [];
   let current = from;
   let index = 0;
   while (index < path.length) {
     let keep = index;
-    for (let i = index; i < path.length; i++) if (clear(current, path[i], boards)) keep = i;
+    for (let i = index; i < path.length; i++) if (segmentClear(current, path[i])) keep = i;
     out.push(path[keep]);
     current = path[keep];
     index = keep + 1;
@@ -77,7 +79,7 @@ function simplify(from: THREE.Vector3, path: THREE.Vector3[], boards: THREE.Mesh
   return out;
 }
 
-function search(from: THREE.Vector3, goal: THREE.Vector3, boards: THREE.Mesh[]): THREE.Vector3[] | null {
+function search(from: THREE.Vector3, goal: THREE.Vector3, boards: THREE.Mesh[], segmentClear: SegmentClear): THREE.Vector3[] | null {
   const pad = 12;
   const minX = Math.min(from.x, goal.x) - pad, maxX = Math.max(from.x, goal.x) + pad;
   const minZ = Math.min(from.z, goal.z) - pad, maxZ = Math.max(from.z, goal.z) + pad;
@@ -97,7 +99,7 @@ function search(from: THREE.Vector3, goal: THREE.Vector3, boards: THREE.Mesh[]):
       path.reverse();
       if (!path.length) return [goal];
       path[path.length - 1] = goal.clone();
-      return simplify(from, path, boards);
+      return simplify(from, path, segmentClear);
     }
     for (const [dx, dz] of steps) {
       const x = cur.x + dx, z = cur.z + dz, key = `${x},${z}`;
@@ -111,18 +113,20 @@ function search(from: THREE.Vector3, goal: THREE.Vector3, boards: THREE.Mesh[]):
   return null;
 }
 
-export function findPath(from: THREE.Vector3, target: THREE.Vector3, boards: THREE.Mesh[]): THREE.Vector3[] | null {
+export function findPath(
+  from: THREE.Vector3, target: THREE.Vector3, boards: THREE.Mesh[], segmentClear: SegmentClear = (a, b) => clear(a, b, boards),
+): THREE.Vector3[] | null {
   const goal = target.clone().clamp(new THREE.Vector3(-LIMIT, 1.65, -LIMIT), new THREE.Vector3(LIMIT, 1.65, LIMIT));
   if (blocked(goal, boards)) {
     const safe = safeMove(from, goal, boards);
     if (safe.distanceTo(from) < 0.1) return null;
     return [safe];
   }
-  if (clear(from, goal, boards)) return [goal];
+  if (segmentClear(from, goal)) return [goal];
   let best: THREE.Vector3[] | null = null;
   let length = Infinity;
   const consider = (points: THREE.Vector3[]) => {
-    if (!reachable(from, points, boards)) return;
+    if (!reachable(from, points, segmentClear)) return;
     const candidate = routeLength(from, points);
     if (candidate < length) { best = points; length = candidate; }
   };
@@ -135,7 +139,7 @@ export function findPath(from: THREE.Vector3, target: THREE.Vector3, boards: THR
     }
   }
   if (best) return best;
-  const routed = search(from, goal, boards);
+  const routed = search(from, goal, boards, segmentClear);
   if (routed && routed[routed.length - 1].distanceTo(goal) <= 0.15) return routed;
   const safe = safeMove(from, goal, boards);
   return safe.distanceTo(from) > 0.1 ? [safe] : null;

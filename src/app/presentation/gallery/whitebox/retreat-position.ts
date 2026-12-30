@@ -111,7 +111,12 @@ function pathClear(from: THREE.Vector3, to: THREE.Vector3, boards: RetreatBoard[
 }
 
 export function retreatPathClear(from: THREE.Vector3, to: THREE.Vector3, boards: THREE.Mesh[]): boolean {
-  return pathClear(from, to, boards.map(prepareBoard));
+  return retreatPathChecker(boards)(from, to);
+}
+
+export function retreatPathChecker(boards: THREE.Mesh[]): (from: THREE.Vector3, to: THREE.Vector3) => boolean {
+  const obstacles = boards.map(prepareBoard);
+  return (from, to) => pathClear(from, to, obstacles);
 }
 
 function yawToward(from: THREE.Vector3, to: THREE.Vector3): number {

@@ -96,6 +96,18 @@ function settle(placements: Placement[], sizes: BoardSize[], gap: number): Place
 const fract = (value: number): number => value - Math.floor(value);
 
 // 点数・縦横比・順番から位置を決め、ゆらぎは作品 ID から決める。奥行きは順番に積まず、平面に散らす。
+/** Numbered rows turn at their ends. Stagger rows to keep adjacent viewing lanes open. */
+export function adjacentRows(sizes: BoardSize[]): Placement[] {
+  const columns = Math.max(2, Math.ceil(Math.sqrt(sizes.length)));
+  const spacing = Math.max(6, ...sizes.map(size => size.width + 2));
+  return sizes.map((_, index) => {
+    const row = Math.floor(index / columns);
+    const slot = index % columns;
+    const column = row % 2 ? columns - 1 - slot : slot;
+    return { x: (column - 0.5 + (row % 2) * 0.48) * spacing, y: 1.35, z: -3 - row * 11, yaw: 0 };
+  });
+}
+
 export function winding(sizes: (BoardSize & { id: string })[], gap: number, variation = 1): Placement[] {
   if (!sizes.length) return [];
   const rear = Math.max(0, sizes.length - 2);

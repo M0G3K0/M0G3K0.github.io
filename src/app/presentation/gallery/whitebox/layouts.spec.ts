@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LAYOUTS, LAYOUT_SETTINGS } from './layouts';
+import { adjacentRows, LAYOUTS, LAYOUT_SETTINGS } from './layouts';
 
 describe('配置の最低余白', () => {
   for (const [name, layout] of Object.entries(LAYOUTS)) {
@@ -18,5 +18,19 @@ describe('配置の最低余白', () => {
         }
       });
     }
+  }
+});
+
+describe('番号順の比較配置', () => {
+  for (const count of [9, 13, 17, 30]) {
+    it(`${count}枚で隣の番号を同じ列か次の列に置く`, () => {
+      const sizes = Array.from({ length: count }, (_, i) => ({ width: 1 + (i % 5), height: 2 }));
+      const points = adjacentRows(sizes);
+      expect(points).toHaveLength(count);
+      for (let i = 1; i < count; i++) {
+        const previous = points[i - 1], next = points[i];
+        expect(Math.hypot(previous.x - next.x, previous.z - next.z)).toBeLessThan(12);
+      }
+    });
   }
 });

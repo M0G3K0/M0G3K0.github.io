@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LAYOUTS, LAYOUT_SETTINGS, LayoutName, fitLayoutToLoop, winding } from './layouts';
+import { adjacentRows, LAYOUTS, LAYOUT_SETTINGS, LayoutName, fitLayoutToLoop, winding } from './layouts';
 import { Command, Navigation, NavigationInput } from './navigation';
 import { Environment, Quality, selectQuality } from './environment';
 import { WORKS } from '../../../domain/works/works';
@@ -41,6 +41,7 @@ export class WhiteboxEngine {
   private layout: LayoutName | 'winding' = 'winding';
   private spaceTrial: SpaceTrial = 'current';
   private waterTrial: WaterTrial = 'current';
+  private readonly adjacentTrial: boolean;
   private waterMotion: WaterMotion = 'still';
   private waterLook: WaterLook;
   private dustTrial: DustTrial;
@@ -92,6 +93,7 @@ export class WhiteboxEngine {
     pmrem.dispose();
     const params = new URLSearchParams(window.location.search);
     const debug = params.get('debug') === '1';
+    this.adjacentTrial = debug && params.get('route') === 'adjacent';
     const requested = debug ? params.get('edges') : null;
     if (requested === 'matte' || requested === 'glass') this.edgeFinish = requested;
     this.spaceTrial = parseSpaceTrial(debug, params.get('space'));
@@ -126,6 +128,7 @@ export class WhiteboxEngine {
     this.navigation = new Navigation(this.camera, this.activeBoards);
     this.navigation.setMoveTrial(this.moveTrial);
     this.navigation.setFocusFaceFallback(this.uiState === 'clear');
+    this.navigation.setAdjacentTrial(this.adjacentTrial);
     this.input = new NavigationInput(canvas, command => this.command(command), (x, y) => this.pick(x, y));
     Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none' });
     this.container.appendChild(canvas);
@@ -288,6 +291,7 @@ export class WhiteboxEngine {
   setDebugCount(count: number): void { this.debugCount = parseDebugCount(true, String(count)); this.resetView(); }
   getDebugCount(): number { return this.debugCount; }
   focusWork(index: number): void { this.command({ type: 'focus', index }); }
+  getFocusSnapshot() { return this.navigation.focusSnapshot(); }
   getLayoutSnapshot(): {
     aspect: number;
     fov: number;
@@ -349,6 +353,11 @@ export class WhiteboxEngine {
 
   setVariation(value: number): void { this.variation = value; this.rebuildLayout(); }
 
+  private usesAdjacentLayout(): boolean {
+    return this.adjacentTrial && this.layout === 'winding'
+      && (this.spaceTrial === 'current' || this.spaceTrial === 'arcfocus');
+  }
+
   private rebuildLayout(): void {
     this.retreatContext = undefined;
     const restartTour = this.navigation.isTouring();
@@ -364,7 +373,9 @@ export class WhiteboxEngine {
       return { width, height, id: String(board.userData['layoutId'] ?? board.uuid) };
     });
     let placements;
-    if (usesArcLayout(this.spaceTrial) && this.activeBoards.length > 1) {
+    if (this.usesAdjacentLayout()) {
+      placements = adjacentRows(sizes);
+    } else if (usesArcLayout(this.spaceTrial) && this.activeBoards.length > 1) {
       const pose = arcEntrancePose(this.camera.aspect);
       placements = applyArcLayout(sizes, pose.position, pose.target, this.camera.aspect, LAYOUT_SETTINGS.gap);
     } else {
@@ -404,7 +415,7 @@ export class WhiteboxEngine {
     const base = defaultEntrancePose(first.position, second.position, this.camera.aspect);
     this.navigation.reset(base.position, base.target);
     this.rebuildLayout();
-    const view = usesArcLayout(this.spaceTrial)
+    const view = !this.usesAdjacentLayout() && usesArcLayout(this.spaceTrial)
       ? arcEntrancePose(this.camera.aspect)
       : this.spaceTrial === 'camera'
         ? cameraTrialPose(this.activeBoards[0].position, this.activeBoards[Math.min(1, this.activeBoards.length - 1)].position, this.camera.aspect)
