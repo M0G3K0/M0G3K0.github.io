@@ -334,6 +334,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     { key: 'drift', label: '試作: ドリフト' },
     { key: 'swell', label: '比較: 水面の陰影' },
     { key: 'swell-refined', label: '比較: 短い反射と水面の陰影' },
+    { key: 'swell-visible', label: '比較: 反射の揺れを強く' },
   ];
   readonly waterLooks = [
     { key: 'ghost', label: '現行: 離散タップ' },
@@ -511,7 +512,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     }
   }
   setWaterMotion(value: string): void {
-    if (value === 'still' || value === 'drift' || value === 'swell' || value === 'swell-refined') {
+    if (value === 'still' || value === 'drift' || value === 'swell' || value === 'swell-refined' || value === 'swell-visible') {
       this.waterMotion.set(value);
       this.engine?.setWaterMotion(value);
     }
