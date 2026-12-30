@@ -30,9 +30,6 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
           </header>
           <div class="map-wrap" [class.map-clear]="uiState() === 'clear'">
             <canvas #map width="100" height="100" [attr.aria-label]="mapLabel()"></canvas>
-            @if (uiState() === 'clear') {
-              <p class="map-legend" aria-hidden="true"><span class="here"></span><span class="pick"></span><span class="work"></span></p>
-            }
           </div>
           @if (profileOpen()) {
             <section class="profile" aria-label="プロフィール">
@@ -160,12 +157,9 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .wordmark-rest { font-size:11px; font-weight:600; color:rgba(29,48,57,.58); letter-spacing:.08em; }
     .back { margin-left:0; }
     .map-wrap { position:absolute; top:20px; right:24px; } .map-wrap canvas { display:block; width:80px; height:80px; }
+    /* Preserve the minimap's clearance from the guide's world-space poses. */
+    .map-clear { padding-bottom:12px; }
     .map-clear canvas { width:88px; height:88px; }
-    .map-legend { display:flex; justify-content:flex-end; gap:7px; margin:4px 0 0; }
-    .map-legend span { display:block; width:8px; height:8px; }
-    .map-legend .here { width:0; height:0; border-top:4px solid transparent; border-bottom:4px solid transparent; border-left:8px solid #222; }
-    .map-legend .pick { border:1.5px solid #222; border-radius:50%; box-sizing:border-box; }
-    .map-legend .work { width:5px; height:5px; margin-top:1.5px; border-radius:50%; background:#222; }
     .profile { position:absolute; right:24px; top:112px; display:flex; gap:12px; width:min(300px,calc(100% - 48px)); padding:12px; border-left:1px solid currentColor; background:var(--surface); font-size:12px; }
     .profile img { width:48px; height:48px; object-fit:cover; border-radius:50%; }
     .profile p { margin:5px 0 8px; } .profile a { color:inherit; margin-right:12px; }
@@ -196,10 +190,9 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .hud.zoom-open { opacity:0 !important; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
     .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
-    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .map-clear canvas { width:68px; height:68px; } .map-legend { gap:5px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .hud.focused .work-info { bottom:112px; max-width:70%; } .hud.focused .row .tour,.hud.touring .row .tour { flex-basis:100%; } .profile { right:16px; top:80px; } }
+    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .map-clear canvas { width:68px; height:68px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .hud.focused .work-info { bottom:112px; max-width:70%; } .hud.focused .row .tour,.hud.touring .row .tour { flex-basis:100%; } .profile { right:16px; top:80px; } }
     @media (max-width:340px) {
-      .map-clear { top:calc(12px + env(safe-area-inset-top,0px)); }
-      .map-legend { justify-content:center; gap:7px; margin-top:6px; }
+      .map-clear { top:calc(12px + env(safe-area-inset-top,0px)); padding-bottom:14px; }
       .controls { bottom:calc(14px + env(safe-area-inset-bottom,0px)); max-width:calc(100% - 96px); }
       .hud.touring .controls,.hud.focused .controls { width:100%; }
       .hud.focused .work-info { bottom:calc(118px + env(safe-area-inset-bottom,0px)); }
