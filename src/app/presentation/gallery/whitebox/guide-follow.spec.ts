@@ -50,4 +50,16 @@ describe('continuous guide following', () => {
     expect(yaw).toBeCloseTo(Math.PI / 2);
     expect(heading.update(yaw, undefined, 0, 0.05)).toBeCloseTo(Math.PI / 2 - 0.125);
   });
+  it('can catch up farther away with a bounded continuous step', () => {
+    const follow = new GuideFollow();
+    follow.seed(new THREE.Vector3());
+    let previous = 0;
+    for (let i = 0; i < 40; i++) {
+      follow.update(new THREE.Vector3(40, 0, 0), 0.05, 0, 7.6);
+      expect(follow.position.x - previous).toBeLessThanOrEqual(0.381);
+      previous = follow.position.x;
+    }
+    expect(follow.position.x).toBeGreaterThan(10);
+  });
+
 });

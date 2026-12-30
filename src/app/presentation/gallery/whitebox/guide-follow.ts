@@ -21,7 +21,7 @@ export class GuideFollow {
     this.seeded = true;
   }
 
-  update(target: THREE.Vector3 | undefined, dt: number, angularSpeed: number) {
+  update(target: THREE.Vector3 | undefined, dt: number, angularSpeed: number, speed = GUIDE_FOLLOW_SPEED) {
     if (!this.seeded) return 'waiting';
     this.turnHold = angularSpeed > 2.4 ? 0.32 : Math.max(0, this.turnHold - dt);
     if (target && this.turnHold === 0) this.goal.copy(target);
@@ -30,7 +30,7 @@ export class GuideFollow {
       this.velocity.set(0, 0, 0);
       return this.turnHold > 0 ? 'turn-hold' : 'rest';
     }
-    this.velocity.lerp(delta.multiplyScalar(3.3).clampLength(0, GUIDE_FOLLOW_SPEED), 1 - Math.exp(-5 * dt));
+    this.velocity.lerp(delta.multiplyScalar(3.3).clampLength(0, speed), 1 - Math.exp(-5 * dt));
     this.position.addScaledVector(this.velocity, dt);
     return this.turnHold > 0 ? 'turn-hold' : 'drift';
   }

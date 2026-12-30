@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { leadEnvelope, leadPosition, planGuideLead, type GuideLead } from './guide-lead';
 import { GuideCue, GUIDE_CUE_DURATION } from './guide-cue';
-import { GuideFollow, GuideHeading } from './guide-follow';
+import { GUIDE_FOLLOW_SPEED, GuideFollow, GuideHeading } from './guide-follow';
 import { boardDimensions } from './board-dimensions';
 import { guideFollowSlot, guidePresenceSlot, guideSlot, overlaps, type GuidePhase, type PeekDelay } from './guide-review-placement';
 import { coveredOverlap, guidePathFraction, makeGuidePath, makePopPeekPath, type GuidePath, type PeekCorner, type guideReviewOptions } from './guide-review-motion';
@@ -164,6 +164,13 @@ export class GuideReview {
     return ray.intersectObject(this.root, true)[0]?.distance;
   }
 
+  private followSpeed(): number {
+    if (!this.presence) return GUIDE_FOLLOW_SPEED;
+    // Catch up over long gallery legs while retaining the normal pace near the viewer.
+    const distance = this.follow.position.distanceTo(this.camera.position);
+    return GUIDE_FOLLOW_SPEED + 4.0 * THREE.MathUtils.smoothstep(distance, 8, 24);
+  }
+
   private keepAboveWater(): void {
     if (!this.presence) return;
     this.root.updateWorldMatrix(true, true);
@@ -222,7 +229,7 @@ export class GuideReview {
         this.camera.updateMatrixWorld();
         const goal = new THREE.Vector3(1.0, -0.52, -3.6).applyMatrix4(this.camera.matrixWorld);
         goal.y = Math.max(0.7, goal.y);
-        this.follow.update(goal, dt, angularSpeed);
+        this.follow.update(goal, dt, angularSpeed, this.followSpeed());
         this.root.position.copy(this.follow.position);
         this.keepAboveWater();
       }
@@ -433,7 +440,7 @@ export class GuideReview {
     const goal = staging ?? target?.to;
     if (this.presence && goal && !staging) goal.y = Math.max(0.68, goal.y);
     const movement = activeLead && envelope ? 'drift'
-      : this.follow.update(this.cue.active ? undefined : goal, dt, angularSpeed);
+      : this.follow.update(this.cue.active ? undefined : goal, dt, angularSpeed, this.followSpeed());
     if (activeLead && envelope) this.follow.seed(leadPosition(activeLead, envelope.motion));
     const t = this.elapsed;
     this.root.position.copy(this.follow.position);
