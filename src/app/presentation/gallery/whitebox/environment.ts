@@ -86,6 +86,8 @@ const SURFACE_SWELL_GLSL = `
   }
 `;
 
+const CONTINUOUS_REFLECTION_Y = 0.72;
+
 const COUNTS: Record<Quality, number> = { high: 900, standard: 450, low: 120 };
 
 export function selectQuality(dpr: number, cores: number, memory?: number): Quality {
@@ -121,7 +123,7 @@ function washDisplace(drift: boolean): string {
   return ` float washA = sin(waterWorld.x * ${FLOOR_WASH.freqA.toFixed(2)} + waterWorld.z * ${FLOOR_WASH.freqB.toFixed(2)}${phaseX}); float washB = sin(waterWorld.z * ${FLOOR_WASH.freqC.toFixed(2)} - waterWorld.x * ${FLOOR_WASH.freqD.toFixed(2)}${phaseZ}); float washC = sin(waterWorld.x * ${FLOOR_WASH.freqE.toFixed(2)} + waterWorld.z * ${FLOOR_WASH.freqF.toFixed(2)}${phaseD}); waveUv.x += (washA + 0.55 * washB + 0.28 * washC) * ${FLOOR_WASH.ampX} * vUv.w; waveUv.y += (washB * 0.42 + washC * 0.22) * ${FLOOR_WASH.ampY} * vUv.w;`;
 }
 
-function floorReflectorSample(drift: boolean, look: WaterLook, refined: boolean, visible: boolean): string {
+function floorReflectorSample(drift: boolean, look: WaterLook, refined: boolean, visible: boolean, continuous: boolean): string {
   const freqX = (FLOOR_WATER.highFreqA / 180).toFixed(3);
   const freqZ = (FLOOR_WATER.highFreqY / 220).toFixed(3);
   const swayZ = (FLOOR_WATER.highFreqB / 240).toFixed(3);
@@ -135,6 +137,11 @@ function floorReflectorSample(drift: boolean, look: WaterLook, refined: boolean,
       float refraction = crossRipple(waterWorld.xz, waterTime * 1.35);
       float lift = crossRipple(waterWorld.xz + vec2(3.7, 0.83), waterTime * 1.16);
       waveUv.xy += (vec2(refraction, lift) - 0.5) * vec2(0.026, 0.004) * vUv.w;
+      ${continuous ? `waveUv.y = (waveUv.y - 0.5 * waveUv.w) / ${CONTINUOUS_REFLECTION_Y} + 0.5 * waveUv.w;
+      vec2 reflectionUv = waveUv.xy / waveUv.w;
+      vec2 edge = min(reflectionUv, 1.0 - reflectionUv);
+      float reflectionEdge = smoothstep(0.0, 0.025, min(edge.x, edge.y));
+      float nearReflection = smoothstep(1.25, 4.0, distance(cameraPosition.xz, waterWorld.xz));` : ''}
       vec4 base = ${base};`;
   }
   if (refined) {
@@ -232,6 +239,21 @@ export class Environment {
     const reflectorMaterial = this.reflector.material as THREE.ShaderMaterial;
     this.reflectorVertex = reflectorMaterial.vertexShader;
     this.reflectorFragment = reflectorMaterial.fragmentShader;
+    const renderReflection = this.reflector.onBeforeRender;
+    const projectionCamera = new THREE.PerspectiveCamera();
+    this.reflector.onBeforeRender = (...args) => {
+      const camera = args[2];
+      if (camera instanceof THREE.PerspectiveCamera && this.waterTrial === 'floor' && this.waterMotion === 'swell-continuous') {
+        // Capture extra vertical room for the compressed reflection while
+        // leaving the gallery camera and the visible work geometry untouched.
+        projectionCamera.matrixWorld.copy(camera.matrixWorld);
+        projectionCamera.projectionMatrix.copy(camera.projectionMatrix);
+        projectionCamera.projectionMatrix.elements[5] *= CONTINUOUS_REFLECTION_Y;
+        projectionCamera.far = camera.far;
+        args[2] = projectionCamera;
+      }
+      renderReflection.apply(this.reflector, args);
+    };
     this.floorMaterial.customProgramCacheKey = () => `floor-${this.waterTrial}-${this.waterMotion}-${this.waterLook}`;
     this.floorMaterial.onBeforeCompile = shader => {
       this.patchFloor(shader);
@@ -466,7 +488,7 @@ export class Environment {
   }
 
   private usesRefinedSwell(): boolean {
-    return this.waterMotion === 'swell-refined' || this.waterMotion === 'swell-visible';
+    return this.waterMotion === 'swell-refined' || this.waterMotion === 'swell-visible' || this.waterMotion === 'swell-continuous';
   }
 
   private usesSurfaceSwell(): boolean {
@@ -543,11 +565,12 @@ export class Environment {
     const glintFreq = usesFineWaves(this.waterTrial) ? wave.glintFreq : CURRENT_WATER.glintFreq;
     const glintStrength = this.waterTrial === 'floor' ? FLOOR_WATER.glintStrength : this.waterTrial === 'depth' ? DEPTH_WATER.glintStrength : CURRENT_WATER.glintStrength;
     const swell = this.usesSurfaceSwell();
+    const continuous = this.waterTrial === 'floor' && this.waterMotion === 'swell-continuous';
     const horizontal = usesFineWaves(this.waterTrial);
     const blur = this.waterTrial === 'floor' ? FLOOR_WATER.highBlur : wave.highBlur;
     const drift = this.usesFloorDrift();
     const waveLine = this.waterTrial === 'floor'
-      ? floorReflectorSample(drift, this.waterLook, this.usesRefinedSwell(), this.waterMotion === 'swell-visible')
+      ? floorReflectorSample(drift, this.waterLook, this.usesRefinedSwell(), this.waterMotion === 'swell-visible' || continuous, continuous)
       : horizontal
         ? `vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.y += (sin(y * ${wave.highFreqA}.0) * ${wave.highAmpY} + sin(y * ${wave.highFreqB}.0) * ${wave.highAmpB}) * vUv.w; waveUv.x += sin(y * ${wave.highFreqY}.0) * ${wave.highAmpA} * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${blur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${blur} * vUv.w, 0.0, 0.0, 0.0))) / 4.0;`
         : `vec4 waveUv = vUv; float y = vUv.y / vUv.w; waveUv.x += (sin(y * ${CURRENT_WATER.highFreqA}.0) * ${CURRENT_WATER.highAmpA} + sin(y * ${CURRENT_WATER.highFreqB}.0) * ${CURRENT_WATER.highAmpB}) * vUv.w; waveUv.y += sin(y * ${CURRENT_WATER.highFreqY}.0) * ${CURRENT_WATER.highAmpY} * vUv.w; vec4 base = (texture2DProj(tDiffuse, waveUv) * 2.0 + texture2DProj(tDiffuse, waveUv + vec4(${CURRENT_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0)) + texture2DProj(tDiffuse, waveUv - vec4(${CURRENT_WATER.highBlur} * vUv.w, 0.0, 0.0, 0.0))) / 4.0;`;
@@ -564,12 +587,14 @@ export class Environment {
         ? `mix(vec3(dot(base.rgb, vec3(0.299, 0.587, 0.114))), base.rgb, ${FLOOR_WATER.reflectionChroma.toFixed(2)})`
         : 'base.rgb';
       const reflectionMixExpr = `mix(${spec.highMixNear.toFixed(3)}, ${spec.highMixFar.toFixed(3)}, smoothstep(${spec.fadeStartHigh.toFixed(2)}, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)))`;
+      const continuousKeep = continuous ? ' * reflectionEdge * nearReflection' : '';
+      const contact = continuous ? 'mix(0.36, 0.67, washContact)' : `mix(${FLOOR_WASH.keepAway.toFixed(2)}, ${FLOOR_WASH.keepContact.toFixed(2)}, washContact)`;
       const meltKeep = this.waterTrial === 'floor' && usesWashLook(this.waterLook)
-        ? ` * mix(${FLOOR_WASH.keepAway.toFixed(2)}, ${FLOOR_WASH.keepContact.toFixed(2)}, washContact) * mix(1.0, ${FLOOR_WASH.keepFar.toFixed(2)}, smoothstep(${FLOOR_WASH.farStart.toFixed(2)}, ${FLOOR_WASH.farEnd.toFixed(2)}, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)))`
+        ? ` * ${contact} * mix(1.0, ${FLOOR_WASH.keepFar.toFixed(2)}, smoothstep(${FLOOR_WASH.farStart.toFixed(2)}, ${FLOOR_WASH.farEnd.toFixed(2)}, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)))`
         : this.waterTrial === 'floor' && usesMeltLook(this.waterLook)
           ? ` * mix(${FLOOR_MELT.keepNear.toFixed(2)}, 1.0, smoothstep(${FLOOR_MELT.fadeStart.toFixed(2)}, ${FLOOR_MELT.fadeEnd.toFixed(2)}, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)))`
           : '';
-      blend = `mix( mix( color * vec3(${spec.floorNear.join(', ')}), color * vec3(${spec.floorFar.join(', ')}), smoothstep(${spec.fadeStartFloor.toFixed(2)}, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)) ), ${reflection}, (${reflectionMixExpr})${meltKeep}${this.waterTrial === 'floor' && this.usesRefinedSwell() ? ' * mix(0.80, 1.0, crossWave)' : ''} ) + ${glint}`;
+      blend = `mix( mix( color * vec3(${spec.floorNear.join(', ')}), color * vec3(${spec.floorFar.join(', ')}), smoothstep(${spec.fadeStartFloor.toFixed(2)}, 1.0, clamp(distance(cameraPosition.xz, waterWorld.xz) / ${spec.fadeDistance.toFixed(1)}, 0.0, 1.0)) ), ${reflection}, (${reflectionMixExpr})${meltKeep}${continuousKeep}${this.waterTrial === 'floor' && this.usesRefinedSwell() ? ' * mix(0.80, 1.0, crossWave)' : ''} ) + ${glint}`;
     }
     let fragment = this.reflectorFragment.replace('vec4 base = texture2DProj( tDiffuse, vUv );', waveLine).replace('blendOverlay( base.rgb, color )', blend);
     if (usesFloorDepth(this.waterTrial)) fragment = fragment.replace('varying vec4 vUv;', 'varying vec4 vUv;\n\t\tvarying vec3 waterWorld;');
@@ -653,13 +678,18 @@ export class Environment {
       : '';
     const drift = this.usesFloorDrift();
     const refined = this.usesSurfaceSwell() && this.usesRefinedSwell();
+    const continuous = refined && this.waterMotion === 'swell-continuous';
     if (depth) {
       shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 waterMirrorWorld;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nwaterMirrorWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 waterMirrorWorld;${drift || refined ? '\nuniform float waterTime;' : ''}${refined ? SURFACE_SWELL_GLSL : ''}`);
     } else if (drift) {
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float waterTime;');
     }
-    const feather = this.waterTrial === 'floor'
+    // Mirror v=0 is the edge closest to the board. Weight it before the
+    // inverted image grows toward the camera, with one continuous falloff.
+    const feather = continuous
+      ? 'float feather = smoothstep(0.0, 0.20, vMapUv.x) * smoothstep(0.0, 0.20, 1.0 - vMapUv.x) * smoothstep(0.0, 0.16, vMapUv.y) * (1.0 - smoothstep(0.18, 0.88, vMapUv.y));'
+      : this.waterTrial === 'floor'
       ? 'float feather = smoothstep(0.0, 0.24, vMapUv.x) * smoothstep(0.0, 0.24, 1.0 - vMapUv.x) * smoothstep(0.0, 0.46, vMapUv.y) * smoothstep(0.0, 0.28, 1.0 - vMapUv.y);'
       : 'float feather = smoothstep(0.0, 0.04, vMapUv.x) * smoothstep(0.0, 0.04, 1.0 - vMapUv.x) * smoothstep(0.0, 0.08, vMapUv.y) * smoothstep(0.0, 0.06, 1.0 - vMapUv.y);';
     const bandPhase = drift ? ` + waterTime * ${(Math.PI * 2 / FLOOR_DRIFT.periodX).toFixed(6)}` : '';
@@ -668,7 +698,9 @@ export class Environment {
       : 'float bands = mix(0.62, 1.0, smoothstep(-0.45, 0.75, sin(vMapUv.y * 230.0 + sin(vMapUv.x * 11.0))));';
     const meltMirror = this.waterTrial === 'floor' && usesMeltLook(this.waterLook);
     const washMirror = this.waterTrial === 'floor' && usesWashLook(this.waterLook);
-    const vertical = this.waterTrial === 'floor'
+    const vertical = continuous
+      ? `sampledDiffuseColor.rgb = mix(vec3(dot(sampledDiffuseColor.rgb, vec3(0.299, 0.587, 0.114))), sampledDiffuseColor.rgb, ${FLOOR_WATER.reflectionChroma.toFixed(2)});`
+      : this.waterTrial === 'floor'
       ? `sampledDiffuseColor.a *= mix(${washMirror ? FLOOR_WASH.mirrorKeepFar.toFixed(2) : meltMirror ? FLOOR_MELT.mirrorKeepFar.toFixed(2) : '0.46'}, 1.0, smoothstep(0.0, ${washMirror ? FLOOR_WASH.mirrorFadeEnd.toFixed(2) : meltMirror ? '0.88' : '0.72'}, vMapUv.y)); sampledDiffuseColor.rgb = mix(vec3(dot(sampledDiffuseColor.rgb, vec3(0.299, 0.587, 0.114))), sampledDiffuseColor.rgb, ${FLOOR_WATER.reflectionChroma.toFixed(2)});`
       : '';
     const soft = FLOOR_MELT.mirrorSoft;
@@ -689,13 +721,15 @@ export class Environment {
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
           #ifdef USE_MAP
             vec2 waterUv = vMapUv;
-            ${refined && this.waterMotion === 'swell-visible' ? `
+             ${refined && (continuous || this.waterMotion === 'swell-visible') ? `
               // The mirror mesh is upright, so height maps to distance across the virtual water.
               float crossWave = crossRipple(waterMirrorWorld.xz, waterTime);
-              vec2 waterPoint = waterMirrorWorld.xz + vec2(0.18, 0.62) * waterMirrorWorld.y;
+              ${continuous
+                ? 'float waterIntersection = cameraPosition.y / max(0.01, cameraPosition.y - waterMirrorWorld.y); vec2 waterPoint = mix(cameraPosition.xz, waterMirrorWorld.xz, clamp(waterIntersection, 0.0, 1.0));'
+                : 'vec2 waterPoint = waterMirrorWorld.xz + vec2(0.18, 0.62) * waterMirrorWorld.y;'}
               float refraction = crossRipple(waterPoint, waterTime * 1.35);
               float lift = crossRipple(waterPoint + vec2(3.7, 0.83), waterTime * 1.16);
-              waterUv += (vec2(refraction, lift) - 0.5) * vec2(0.120, 0.021);
+              waterUv += (vec2(refraction, lift) - 0.5) * vec2(${continuous ? '0.140, 0.028' : '0.120, 0.021'});
             ` : refined ? 'float crossWave = crossRipple(waterMirrorWorld.xz, waterTime); waterUv.x += (crossWave - 0.5) * 0.048;' : `waterUv.x += sin(waterUv.y * ${wave.mirrorFreqA}.0 + sin(waterUv.y * 17.0)${mirrorPhase}) * ${wave.mirrorAmpA} + sin(waterUv.y * ${wave.mirrorFreqB}.0) * ${wave.mirrorAmpB};
             waterUv.y = (waterUv.y - 0.5) * 0.84 + 0.5 + sin(waterUv.y * ${wave.mirrorFreqY}.0) * ${wave.mirrorAmpY};`}
             ${mirrorDrift}
@@ -705,7 +739,7 @@ export class Environment {
             ${refined ? '' : bands}
             sampledDiffuseColor.a *= feather * ${refined ? 'mix(0.76, 1.0, crossWave)' : 'bands'};
             ${vertical}
-            ${washMirror && this.usesRefinedSwell() ? 'sampledDiffuseColor.a *= smoothstep(0.10, 0.78, vMapUv.y);' : ''}
+            ${washMirror && this.usesRefinedSwell() && !continuous ? 'sampledDiffuseColor.a *= smoothstep(0.10, 0.78, vMapUv.y);' : ''}
             ${fade}
             diffuseColor *= sampledDiffuseColor;
           #endif`);

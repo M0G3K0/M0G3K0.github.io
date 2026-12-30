@@ -1,5 +1,5 @@
 export type WaterTrial = 'current' | 'ripple' | 'depth' | 'floor';
-export type WaterMotion = 'still' | 'drift' | 'swell' | 'swell-refined' | 'swell-visible';
+export type WaterMotion = 'still' | 'drift' | 'swell' | 'swell-refined' | 'swell-visible' | 'swell-continuous';
 export type WaterLook = 'ghost' | 'melt' | 'soft' | 'wash' | 'contact';
 export type DustTrial = 'current' | 'nearoff' | 'off' | 'modest';
 export type WalkRippleTrial = 'current' | 'modest';
@@ -188,7 +188,7 @@ export function parseWaterTrial(debug: boolean, value: string | null): WaterTria
 
 export function parseWaterMotion(debug: boolean, value: string | null): WaterMotion {
   if (!debug) return 'still';
-  return value === 'drift' || value === 'swell' || value === 'swell-refined' || value === 'swell-visible' ? value : 'still';
+  return value === 'drift' || value === 'swell' || value === 'swell-refined' || value === 'swell-visible' || value === 'swell-continuous' ? value : 'still';
 }
 
 /** 縦に溶ける反射。追加の render pass は使わない。採用値ではない。 */
