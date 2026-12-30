@@ -23,6 +23,7 @@ export function guideReviewOptions(params: URLSearchParams) {
   return {
     world,
     presence,
+    preparePeek: presence && params.get('guidePeekApproach') === '1',
     popPeek: world && (presence || params.get('guidePeek') === 'pop'),
     continuous,
     travelHeading: continuous && params.get('guideHeading') === 'travel',
@@ -93,7 +94,13 @@ export function makeGuidePath(
   return { from, to, rotation, scale, clearance: projectedBounds(from, to, scale, camera, width, height, bounds, rotation) };
 }
 
-export type PeekCorner = 'right' | 'left' | 'right-inset' | 'left-inset';
+export type PeekCorner = 'right' | 'left' | 'right-inset' | 'left-inset' | 'right-inner' | 'left-inner';
+
+export function popPeekCorners(allowInner: boolean): PeekCorner[] {
+  return allowInner
+    ? ['right', 'left', 'right-inset', 'left-inset', 'right-inner', 'left-inner']
+    : ['right', 'left', 'right-inset', 'left-inset'];
+}
 
 export function makePopPeekPath(
   board: THREE.Mesh, camera: THREE.PerspectiveCamera, width: number, height: number,
@@ -113,9 +120,11 @@ export function makePopPeekPath(
   const extent = bounds.getCenter(new THREE.Vector3()).length() + bounds.getSize(new THREE.Vector3()).length() / 2;
   const behind = front ? -BOARD_THICKNESS - scale * (extent + 0.06) : scale * (extent + 0.06);
   const edge = side * size.width / 2;
-  const from = board.localToWorld(new THREE.Vector3(edge - side * scale * 0.83, size.height / 2 - scale * 0.82, behind));
-  const inset = corner.endsWith('inset') ? 0.73 : 0.27;
-  const to = board.localToWorld(new THREE.Vector3(edge - side * scale * inset, size.height / 2 + scale * 0.37, behind));
+  const inner = corner.endsWith('inner');
+  const inset = inner ? size.width * 0.26 : scale * (corner.endsWith('inset') ? 0.73 : 0.27);
+  const startInset = inner ? inset + scale * 0.4 : scale * 0.83;
+  const from = board.localToWorld(new THREE.Vector3(edge - side * startInset, size.height / 2 - scale * 0.82, behind));
+  const to = board.localToWorld(new THREE.Vector3(edge - side * inset, size.height / 2 + scale * 0.37, behind));
   return { from, to, rotation, scale, clearance: projectedBounds(from, to, scale, camera, width, height, bounds, rotation) };
 }
 

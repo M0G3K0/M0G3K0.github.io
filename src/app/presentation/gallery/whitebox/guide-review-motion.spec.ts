@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { coveredOverlap, guidePathFraction, guideReviewOptions, makePopPeekPath, peekPose } from './guide-review-motion';
+import { coveredOverlap, guidePathFraction, guideReviewOptions, makePopPeekPath, peekPose, popPeekCorners } from './guide-review-motion';
 
 describe('world guide motion', () => {
   it('uses the world staging and optional text only when explicitly selected', () => {
-    expect(guideReviewOptions(new URLSearchParams())).toEqual({ world: false, presence: false, popPeek: false, continuous: false, travelHeading: false, cue: null, hint: true, asset: 'guide-review-red-panda.glb' });
-    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guideHint=0'))).toEqual({ world: true, presence: false, popPeek: false, continuous: false, travelHeading: false, cue: null, hint: false, asset: 'guide-review-red-panda.glb' });
+    expect(guideReviewOptions(new URLSearchParams())).toEqual({ world: false, presence: false, preparePeek: false, popPeek: false, continuous: false, travelHeading: false, cue: null, hint: true, asset: 'guide-review-red-panda.glb' });
+    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guideHint=0'))).toEqual({ world: true, presence: false, preparePeek: false, popPeek: false, continuous: false, travelHeading: false, cue: null, hint: false, asset: 'guide-review-red-panda.glb' });
   });
 
   it('only enables the travel heading on the continuous world opt-in', () => {
@@ -89,5 +89,23 @@ describe('world guide motion', () => {
       expect(path.to.z * side).toBeLessThan(-path.scale * model.max.length());
       expect(path.from.z).toBeCloseTo(path.to.z, 8);
     }
+  });
+
+  it('adds interior edge candidates only in the early preparation comparison', () => {
+    const common = 'debug=1&guideReview=4&guideMotion=world&guideFollow=continuous';
+    expect(guideReviewOptions(new URLSearchParams(common + '&guidePeekApproach=1')).preparePeek).toBe(false);
+    expect(guideReviewOptions(new URLSearchParams(common + '&guidePresence=1&guidePeekApproach=1')).preparePeek).toBe(true);
+    expect(popPeekCorners(false)).not.toContain('right-inner');
+    expect(popPeekCorners(true)).toContain('right-inner');
+
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(5, 4));
+    const camera = new THREE.PerspectiveCamera(70, 0.5, 0.1, 100);
+    camera.position.set(0, 0, 5);
+    camera.updateMatrixWorld(true);
+    const bounds = new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5));
+    const corner = makePopPeekPath(board, camera, 320, 700, bounds, 'right')!;
+    const inner = makePopPeekPath(board, camera, 320, 700, bounds, 'right-inner')!;
+    expect(inner.clearance.left + inner.clearance.width).toBeLessThan(corner.clearance.left + corner.clearance.width);
+    expect(inner.to.z).toBeCloseTo(corner.to.z);
   });
 });

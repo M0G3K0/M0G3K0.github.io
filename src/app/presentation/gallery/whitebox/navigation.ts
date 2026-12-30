@@ -60,6 +60,14 @@ export class Navigation {
   isFocusSettled(): boolean { return this.focused && !this.transition && this.selected >= 0; }
   isTransitioning(): boolean { return !!this.transition; }
   isManualWalking(): boolean { return this.transition?.manualWalk === true; }
+
+  /** Read-only pose for companions during a manual artwork approach. */
+  focusDestination() {
+    const travel = this.transition;
+    if (!travel || !this.focused || this.touring) return;
+    const position = travel.points.at(-1);
+    return position ? { position, yaw: travel.yaw, pitch: travel.pitch } : undefined;
+  }
   private path: THREE.Vector3[] = [];
   private touring = false;
   private dwell = 0;

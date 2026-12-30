@@ -582,12 +582,15 @@ export class WhiteboxEngine {
     if (this.guideReview) {
       const artwork = this.isFocusSettled() ? this.activeBoards[this.arrived] : undefined;
       const work = artwork?.userData['workIndex'];
+      const destination = this.guideReview.preparePeek ? this.navigation.focusDestination() : undefined;
+      const incoming = destination ? this.activeBoards[this.selected] : undefined;
       this.guideReview.update(delta, {
         blocked: this.paused || document.hidden || this.navigation.isTouring() || this.navigation.isTransitioning(),
         touring: this.navigation.isTouring(),
         manualWalk: this.navigation.isManualWalking() && !this.navigation.isTouring(),
         paused: this.paused || document.hidden,
         artwork,
+        approach: destination && incoming ? { ...destination, artwork: incoming } : undefined,
         eligibleWork: typeof work === 'number' && (this.guideReview.presence || work === 0 || work === 7) ? work : -1,
         boards: this.activeBoards,
       });

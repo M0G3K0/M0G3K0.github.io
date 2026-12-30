@@ -5,7 +5,7 @@ import { GuideCue, GUIDE_CUE_DURATION } from './guide-cue';
 import { GUIDE_FOLLOW_SPEED, GuideFollow, GuideHeading } from './guide-follow';
 import { boardDimensions } from './board-dimensions';
 import { guideFollowSlot, guidePresenceSlot, guideSlot, overlaps, type GuidePhase, type PeekDelay } from './guide-review-placement';
-import { coveredOverlap, guidePathFraction, makeGuidePath, makePopPeekPath, type GuidePath, type PeekCorner, type guideReviewOptions } from './guide-review-motion';
+import { coveredOverlap, guidePathFraction, makeGuidePath, makePopPeekPath, popPeekCorners, type GuidePath, type PeekCorner, type guideReviewOptions } from './guide-review-motion';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
 
 interface GuideFrame {
@@ -14,6 +14,7 @@ interface GuideFrame {
   touring: boolean;
   manualWalk: boolean;
   artwork: THREE.Mesh | undefined;
+  approach?: { artwork: THREE.Mesh; position: THREE.Vector3; yaw: number; pitch: number };
   eligibleWork: number;
   boards: THREE.Mesh[];
 }
@@ -50,6 +51,10 @@ export class GuideReview {
   private focusedWork = -1;
   private peekUntil = 0;
   private visitedPeek = false;
+  private preparedPeek?: {
+    artwork: THREE.Mesh; position: THREE.Vector3; width: number; height: number;
+    path?: GuidePath; corner?: PeekCorner;
+  };
   private readonly posedBounds = new THREE.Box3();
   private phase?: GuidePhase;
   private phaseTime = 0;
@@ -158,6 +163,7 @@ export class GuideReview {
   }
 
   get presence(): boolean { return this.options.presence; }
+  get preparePeek(): boolean { return this.options.preparePeek && !!this.delay; }
 
   profileHit(ray: THREE.Raycaster): number | undefined {
     if (!this.presence || !this.root.visible) return;
@@ -203,6 +209,10 @@ export class GuideReview {
     const yawDelta = this.initialized
       ? angleDelta(this.previousYaw, this.camera.rotation.y) : 0;
     this.previousYaw = this.camera.rotation.y;
+    if (this.preparePeek && !frame.approach && frame.artwork !== this.preparedPeek?.artwork) {
+      this.preparedPeek = undefined;
+      delete this.container.dataset['guidePeekPrepared'];
+    }
     const blocked = frame.blocked && !(this.options.continuous && frame.manualWalk && !frame.paused);
     this.previousPosition.copy(this.camera.position);
     this.previousRotation.copy(this.camera.quaternion);
@@ -229,13 +239,12 @@ export class GuideReview {
     }
     if (!this.model || blocked || (!this.options.continuous && (moved || turned))) {
       if (this.presence && this.follow.seeded && blocked && !frame.paused) {
-        // Follow the traveling viewer even when the guide is intentionally out of the shot.
+        const prepared = frame.approach && this.preparePeek
+          ? this.preparePeekPath(frame.approach, frame.boards)?.from : undefined;
         this.camera.updateMatrixWorld();
-        const goal = new THREE.Vector3(1.0, -0.52, -3.6).applyMatrix4(this.camera.matrixWorld);
-        goal.y = Math.max(0.7, goal.y);
-        this.follow.update(goal, dt, angularSpeed, this.followSpeed());
-        this.root.position.copy(this.follow.position);
-        this.keepAboveWater();
+        const goal = prepared ?? new THREE.Vector3(1.0, -0.52, -3.6).applyMatrix4(this.camera.matrixWorld);
+        if (!prepared) goal.y = Math.max(0.7, goal.y);
+        this.moveHiddenToward(goal, dt, prepared ? 0 : angularSpeed);
       }
       this.hide();
       if (this.presence && blocked) this.container.dataset['guidePeekState'] = 'blocked';
@@ -245,7 +254,14 @@ export class GuideReview {
     const phase = this.desiredPhase(frame);
     if (frame.artwork) this.container.dataset['guidePeekState'] = phase === 'peek' ? 'checking' : this.presence && this.visitedPeek ? 'greeted' : frame.eligibleWork < 0 ? 'ineligible' : 'waiting';
     else delete this.container.dataset['guidePeekState'];
-    if (!phase) { this.hide(); return; }
+    if (!phase) {
+      const staging = this.preparedPeek?.path?.from;
+      if (frame.artwork && staging && !this.visitedPeek && this.follow.seeded) {
+        this.moveHiddenToward(staging, dt, 0);
+      }
+      this.hide();
+      return;
+    }
     const { clientWidth: width, clientHeight: height } = this.container;
     const viewport = `${width}x${height}`;
     if (this.viewport !== viewport) this.hide();
@@ -297,7 +313,9 @@ export class GuideReview {
       let path = this.path;
       const failures: string[] = [];
       if (!path && pop && frame.artwork) {
-        const corners: PeekCorner[] = ['right', 'left', 'right-inset', 'left-inset'];
+        const corners = popPeekCorners(this.preparePeek);
+        const prepared = this.preparedPeek?.artwork === frame.artwork ? this.preparedPeek?.corner : undefined;
+        if (prepared) corners.unshift(...corners.splice(corners.indexOf(prepared), 1));
         for (const corner of corners) {
           const candidate = makePopPeekPath(frame.artwork, this.camera, width, height, this.bounds, corner);
           const reason = rejection(candidate);
@@ -652,13 +670,64 @@ export class GuideReview {
     return 'entrance';
   }
 
+  private moveHiddenToward(goal: THREE.Vector3, dt: number, angularSpeed: number): void {
+    this.follow.update(goal, dt, angularSpeed, this.followSpeed());
+    this.root.position.copy(this.follow.position);
+    this.keepAboveWater();
+  }
+
+  private preparePeekPath(approach: NonNullable<GuideFrame['approach']>, boards: THREE.Mesh[]): GuidePath | undefined {
+    const { artwork, position, yaw, pitch } = approach;
+    const { clientWidth: width, clientHeight: height } = this.container;
+    const cached = this.preparedPeek;
+    if (cached?.position === position && cached.artwork === artwork && cached.width === width && cached.height === height) {
+      return cached.path;
+    }
+    const planned = { artwork, position, width, height, path: undefined as GuidePath | undefined,
+      corner: undefined as PeekCorner | undefined };
+    this.preparedPeek = planned;
+
+    const view = this.camera.clone();
+    view.position.copy(position);
+    view.rotation.set(pitch, yaw, 0, 'YXZ');
+    view.updateMatrixWorld(true);
+    const art = this.boardRect(artwork, width, height, view);
+    const neighbors = boards.flatMap(board => {
+      if (board === artwork || board.userData['fadeOpacity'] < 0.08) return [];
+      const rect = this.boardRect(board, width, height, view);
+      return rect ? [rect] : [];
+    });
+    const origin = this.container.getBoundingClientRect();
+    const hud = Array.from(this.container.querySelectorAll<HTMLElement>(HUD_OBSTACLES)).flatMap(el => {
+      if (el.hidden || el.getClientRects().length === 0) return [];
+      const rect = el.getBoundingClientRect();
+      return [{ left: rect.left - origin.left, top: rect.top - origin.top, width: rect.width, height: rect.height }];
+    });
+
+    // Recheck all obstacles from the real camera before revealing anything.
+    for (const corner of popPeekCorners(true)) {
+      const path = makePopPeekPath(artwork, view, width, height, this.bounds, corner);
+      if (!path) continue;
+      const rect = path.clearance;
+      if (rect.left < 8 || rect.top < 8 || rect.left + rect.width > width - 8 || rect.top + rect.height > height - 8) continue;
+      if (hud.some(area => overlaps(rect, area, 3))) continue;
+      if (neighbors.some(area => overlaps(rect, area, 3) && !coveredOverlap(rect, area, art))) continue;
+      planned.path = path;
+      planned.corner = corner;
+      this.container.dataset['guidePeekPrepared'] = corner;
+      return path;
+    }
+    this.container.dataset['guidePeekPrepared'] = 'no-path';
+    return;
+  }
+
   // Clip board edges in camera space before projection so near boards still reserve their visible area.
-  private boardRect(board: THREE.Mesh, width: number, height: number): ScreenRect | undefined {
+  private boardRect(board: THREE.Mesh, width: number, height: number, camera = this.camera): ScreenRect | undefined {
     const size = boardDimensions(board);
-    const transform = new THREE.Matrix4().multiplyMatrices(this.camera.matrixWorldInverse, board.matrixWorld);
+    const transform = new THREE.Matrix4().multiplyMatrices(camera.matrixWorldInverse, board.matrixWorld);
     const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) =>
       new THREE.Vector3(x * size.width / 2, y * size.height / 2, 0).applyMatrix4(transform));
-    const near = -this.camera.near;
+    const near = -camera.near;
     const front = corners.flatMap((a, i) => {
       const b = corners[(i + 1) % corners.length];
       const points = a.z <= near ? [a] : [];
@@ -666,7 +735,7 @@ export class GuideReview {
       return points;
     });
     if (!front.length) return;
-    return rectFromNdcCorners(front.map(p => p.applyMatrix4(this.camera.projectionMatrix)), width, height);
+    return rectFromNdcCorners(front.map(p => p.applyMatrix4(camera.projectionMatrix)), width, height);
   }
 
   private hide(): void {
