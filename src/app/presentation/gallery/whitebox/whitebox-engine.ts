@@ -457,7 +457,7 @@ export class WhiteboxEngine {
     if (this.paused || this.selected >= 0 || this.navigation.isTransitioning() || this.navigation.isTouring()) return;
     this.camera.updateMatrixWorld();
     const ray = new THREE.Raycaster();
-    ray.far = 5.5;
+    ray.far = 8;
     const faceAt = (x: number) => {
       ray.setFromCamera(new THREE.Vector2(x, 0), this.camera);
       return ray.intersectObjects(this.activeBoards, true).find(hit => hit.object.userData['artworkFace'])?.object;
