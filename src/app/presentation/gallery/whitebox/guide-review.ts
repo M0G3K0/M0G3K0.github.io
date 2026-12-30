@@ -4,7 +4,7 @@ import { leadEnvelope, leadPosition, planGuideLead, type GuideLead } from './gui
 import { GuideCue, GUIDE_CUE_DURATION } from './guide-cue';
 import { GuideFollow, GuideHeading } from './guide-follow';
 import { boardDimensions } from './board-dimensions';
-import { guideFollowSlot, guideSlot, overlaps, type GuidePhase, type PeekDelay } from './guide-review-placement';
+import { guideFollowSlot, guidePresenceSlot, guideSlot, overlaps, type GuidePhase, type PeekDelay } from './guide-review-placement';
 import { coveredOverlap, guidePathFraction, makeGuidePath, makePopPeekPath, type GuidePath, type PeekCorner, type guideReviewOptions } from './guide-review-motion';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
 
@@ -49,6 +49,8 @@ export class GuideReview {
   private elapsed = 0;
   private focusedWork = -1;
   private peekUntil = 0;
+  private visitedPeek = false;
+  private readonly posedBounds = new THREE.Box3();
   private phase?: GuidePhase;
   private phaseTime = 0;
   private hintDismissed = false;
@@ -79,7 +81,14 @@ export class GuideReview {
     this.root.visible = false;
     scene.add(this.root);
     for (const event of ['pointerdown', 'keydown', 'wheel']) {
-      container.addEventListener(event, () => {
+      container.addEventListener(event, input => {
+        if (this.presence && input instanceof PointerEvent && this.root.visible) {
+          const { left, top, width, height } = container.getBoundingClientRect();
+          const ray = new THREE.Raycaster();
+          ray.setFromCamera(new THREE.Vector2((input.clientX - left) / width * 2 - 1,
+            1 - (input.clientY - top) / height * 2), this.camera);
+          if (this.profileHit(ray) !== undefined) return;
+        }
         this.dismissHint();
         this.cue.cancel();
         this.quiet = 0;
@@ -148,6 +157,22 @@ export class GuideReview {
     this.label.hidden = true;
   }
 
+  get presence(): boolean { return this.options.presence; }
+
+  profileHit(ray: THREE.Raycaster): number | undefined {
+    if (!this.presence || !this.root.visible) return;
+    return ray.intersectObject(this.root, true)[0]?.distance;
+  }
+
+  private keepAboveWater(): void {
+    if (!this.presence) return;
+    this.root.updateWorldMatrix(true, true);
+    // The surface reflector is at 0.001. Use the skinned world vertices, including the current pose.
+    const bottom = this.posedBounds.setFromObject(this.root, true).min.y;
+    this.root.position.y += Math.max(0, 0.09 - bottom);
+    this.container.dataset['guideLowestY'] = Math.max(bottom, 0.09).toFixed(4);
+  }
+
   noteBack(): void {
     if (this.options.cue) this.cue.arm(this.elapsed);
   }
@@ -180,6 +205,7 @@ export class GuideReview {
     } else {
       this.quiet += dt;
     }
+    if (frame.eligibleWork !== this.focusedWork) this.visitedPeek = false;
     this.focusedWork = frame.eligibleWork;
     if (this.options.cue) {
       const work = frame.artwork?.userData['workIndex'];
@@ -190,10 +216,23 @@ export class GuideReview {
         if (this.options.cue === 'lead' && !blocked && (moved || turned)) this.cue.explore(this.elapsed);
       }
     }
-    if (!this.model || blocked || (!this.options.continuous && (moved || turned))) { this.hide(); return; }
+    if (!this.model || blocked || (!this.options.continuous && (moved || turned))) {
+      if (this.presence && this.follow.seeded && blocked && !frame.paused) {
+        // Follow the traveling viewer even when the guide is intentionally out of the shot.
+        this.camera.updateMatrixWorld();
+        const goal = new THREE.Vector3(1.0, -0.52, -3.6).applyMatrix4(this.camera.matrixWorld);
+        goal.y = Math.max(0.7, goal.y);
+        this.follow.update(goal, dt, angularSpeed);
+        this.root.position.copy(this.follow.position);
+        this.keepAboveWater();
+      }
+      this.hide();
+      if (this.presence && blocked) this.container.dataset['guidePeekState'] = 'blocked';
+      return;
+    }
 
     const phase = this.desiredPhase(frame);
-    if (frame.artwork) this.container.dataset['guidePeekState'] = phase === 'peek' ? 'checking' : 'waiting';
+    if (frame.artwork) this.container.dataset['guidePeekState'] = phase === 'peek' ? 'checking' : this.presence && this.visitedPeek ? 'greeted' : frame.eligibleWork < 0 ? 'ineligible' : 'waiting';
     else delete this.container.dataset['guidePeekState'];
     if (!phase) { this.hide(); return; }
     const { clientWidth: width, clientHeight: height } = this.container;
@@ -218,7 +257,7 @@ export class GuideReview {
       const rect = el.getBoundingClientRect();
       obstacles.push({ left: rect.left - origin.left, top: rect.top - origin.top, width: rect.width, height: rect.height });
     }
-    const slot = continuous ? guideFollowSlot({ width, height }, obstacles)
+    const slot = continuous ? (this.presence ? guidePresenceSlot : guideFollowSlot)({ width, height }, obstacles)
       : guideSlot(phase === 'peek' && worldMotion ? 'follow' : phase, { width, height }, obstacles, artwork);
     if (continuous) {
       const cueTarget = this.options.cue
@@ -277,6 +316,14 @@ export class GuideReview {
         delete this.container.dataset['guidePeekReason'];
       }
       this.path = path;
+      if (pop && this.presence && this.phase !== 'peek') {
+        if (this.follow.seeded && this.follow.position.distanceTo(path.from) > 0.04) {
+          this.container.dataset['guidePeekState'] = 'approach';
+          this.updateFollow(dt, angularSpeed, moved, undefined, frame.boards, obstacles.slice(artworkCount),
+            width, height, undefined, path.from);
+          return;
+        }
+      }
     } else if (!slot) { this.hide(); return; }
 
     if (phase !== this.phase) {
@@ -287,7 +334,8 @@ export class GuideReview {
         this.wave?.reset().play();
         this.waved = true;
       }
-      if (phase === 'peek' && !this.greeted.has(frame.eligibleWork)) {
+      if (phase === 'peek' && (this.presence ? !this.visitedPeek : !this.greeted.has(frame.eligibleWork))) {
+        this.visitedPeek = true;
         this.greeted.add(frame.eligibleWork);
         this.peekUntil = this.elapsed + (this.options.popPeek ? 1.85 : 2.5);
       }
@@ -299,34 +347,36 @@ export class GuideReview {
       if (phase === 'follow') this.root.position.y += Math.sin(this.phaseTime * 2.3) * scale * 0.025;
       this.root.quaternion.copy(rotation);
       this.root.scale.setScalar(scale);
+      this.keepAboveWater();
+      if (this.presence) {
+        this.follow.seed(this.root.position);
+        this.followRotation.copy(this.root.quaternion);
+      }
       this.root.visible = true;
       this.container.dataset['guideReviewState'] = phase;
       this.label.hidden = true;
       return;
     }
     if (!slot) return;
-    const depth = phase === 'peek' && frame.artwork
+    const depth = phase === 'entrance' && this.presence ? 3.65 : phase === 'peek' && frame.artwork
       ? -frame.artwork.position.clone().applyMatrix4(this.camera.matrixWorldInverse).z + 0.25
       : 4;
     const worldPerPixel = 2 * depth * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) / height;
     const rise = 8 * Math.exp(-this.phaseTime * 6);
     const x = slot.left + slot.width * 0.5 + (phase === 'follow' ? rise : 0);
-    const y = slot.top + slot.height * 0.5 + rise + Math.sin(this.phaseTime * 2.3) * 3;
+    const y = slot.top + slot.height * 0.5 + (this.presence && phase === 'entrance' ? 14 : 0) + rise + Math.sin(this.phaseTime * 2.3) * 3;
     const position = new THREE.Vector3(
       (x - width / 2) * worldPerPixel,
       (height / 2 - y) * worldPerPixel,
       -depth,
     ).applyMatrix4(this.camera.matrixWorld);
+    if (this.presence && phase === 'entrance' && this.follow.seeded) position.copy(this.follow.position);
     this.root.position.copy(position);
     this.root.quaternion.copy(this.camera.quaternion);
     this.root.rotateY(phase === 'peek' ? -0.27 : -0.14);
     const scale = slot.width * worldPerPixel * 0.72;
     this.root.scale.setScalar(scale);
-    if (phase === 'entrance' && this.options.continuous) {
-      this.guideHeading.reset();
-      this.follow.seed(position);
-      this.followRotation.copy(this.root.quaternion);
-    }
+
     this.clip.setFromNormalAndCoplanarPoint(
       new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion),
       position.clone().addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion), -scale * 0.26),
@@ -338,6 +388,12 @@ export class GuideReview {
       }
     });
     this.mixer?.update(dt);
+    this.keepAboveWater();
+    if (phase === 'entrance' && this.options.continuous) {
+      this.guideHeading.reset();
+      this.follow.seed(this.root.position);
+      this.followRotation.copy(this.root.quaternion);
+    }
     this.root.visible = true;
     this.container.dataset['guideReviewState'] = phase;
     this.label.hidden = true;
@@ -359,10 +415,11 @@ export class GuideReview {
     dt: number, angularSpeed: number, moving: boolean, slot: ScreenRect | undefined,
     boards: THREE.Mesh[], hud: ScreenRect[], width: number, height: number,
     cueTarget?: THREE.Mesh,
+    staging?: THREE.Vector3,
   ): void {
     this.phase = 'follow';
     this.label.hidden = true;
-    const target = makeGuidePath(undefined, slot, this.camera, width, height, this.bounds);
+    const target = makeGuidePath(undefined, slot, this.camera, width, height, this.bounds, false, this.presence ? 3.65 : 4.2);
     if (!this.follow.seeded) {
       if (!target) { this.hide(); return; }
       // A first appearance may enter from the side. Subsequent movements retain this position.
@@ -373,12 +430,14 @@ export class GuideReview {
     if (!activeLead) this.lead = undefined;
     const cueTime = this.cue.active ? this.elapsed - this.cue.active.started : 0;
     const envelope = activeLead ? leadEnvelope(activeLead, cueTime) : undefined;
+    const goal = staging ?? target?.to;
+    if (this.presence && goal && !staging) goal.y = Math.max(0.68, goal.y);
     const movement = activeLead && envelope ? 'drift'
-      : this.follow.update(this.cue.active ? undefined : target?.to, dt, angularSpeed);
+      : this.follow.update(this.cue.active ? undefined : goal, dt, angularSpeed);
     if (activeLead && envelope) this.follow.seed(leadPosition(activeLead, envelope.motion));
     const t = this.elapsed;
     this.root.position.copy(this.follow.position);
-    this.root.position.y += Math.sin(t * 4.4) * 0.055;
+    this.root.position.y += Math.sin(t * 4.4) * (staging ? 0.02 : 0.055);
     const facing = this.camera.position.clone().sub(this.root.position);
     const viewerYaw = Math.atan2(facing.x, facing.z);
     const strength = envelope?.lift ?? (cueTarget ? Math.min(
@@ -405,7 +464,7 @@ export class GuideReview {
     }
     this.root.quaternion.copy(this.followRotation);
     const scale = Math.min(112, Math.max(64, width * 0.19)) / height
-      * 2 * 4.2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 0.68;
+      * 2 * (this.presence ? 3.65 : 4.2) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 0.68;
     this.root.scale.setScalar(scale);
     this.wave?.stop();
     this.poseCue(cueTarget, strength, turn, envelope?.arm);
@@ -416,6 +475,7 @@ export class GuideReview {
         new THREE.Euler(0, side * flap, side * flap * 0.52),
       ));
     }
+    this.keepAboveWater();
     const reason = this.followMask(boards, hud, width, height, this.cue.active ? 0.16 : 0, activeLead?.kind === 'beside');
     if (this.options.cue) {
       if (reason !== 'clear' && this.cue.active) this.cue.cancel();
@@ -440,9 +500,10 @@ export class GuideReview {
     if (corners.every(p => p.z >= 0)) return 'offscreen';
     const nearest = Math.max(...corners.map(p => p.z));
     if (nearest > -0.9) return 'near-camera';
+    if (this.presence && (nearest > -1.7 || this.root.position.distanceTo(this.camera.position) < 2.25)) return 'near-camera';
     const rect = rectFromNdcCorners(corners.map(p => p.applyMatrix4(this.camera.projectionMatrix)), width, height);
     if (!overlaps(rect, { left: 0, top: 0, width, height }, 0)) return 'offscreen';
-    if (edgeSafe && (rect.left < 10 || rect.top < 14 || rect.left + rect.width > width - 10
+    if ((edgeSafe || this.presence) && (rect.left < 10 || rect.top < 14 || rect.left + rect.width > width - 10
       || rect.top + rect.height > height - 14)) return 'edge';
     if (hud.some(area => overlaps(rect, area, 3))) return 'hud';
     for (const board of boards) {
@@ -572,7 +633,7 @@ export class GuideReview {
       if (!this.delay || frame.eligibleWork < 0) return;
       const delay = this.options.popPeek && this.delay === 4 ? 0.95 : this.delay;
       if (this.peekUntil > this.elapsed
-        || (this.quiet >= delay && !this.greeted.has(frame.eligibleWork))) return 'peek';
+        || (this.quiet >= delay && (this.presence ? !this.visitedPeek : !this.greeted.has(frame.eligibleWork)))) return 'peek';
       return;
     }
     if (this.explored || this.turned || this.options.cue && this.hintDismissed

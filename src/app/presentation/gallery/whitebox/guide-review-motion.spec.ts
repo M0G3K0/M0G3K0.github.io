@@ -4,8 +4,8 @@ import { coveredOverlap, guidePathFraction, guideReviewOptions, makePopPeekPath,
 
 describe('world guide motion', () => {
   it('uses the world staging and optional text only when explicitly selected', () => {
-    expect(guideReviewOptions(new URLSearchParams())).toEqual({ world: false, popPeek: false, continuous: false, travelHeading: false, cue: null, hint: true, asset: 'guide-review-red-panda.glb' });
-    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guideHint=0'))).toEqual({ world: true, popPeek: false, continuous: false, travelHeading: false, cue: null, hint: false, asset: 'guide-review-red-panda.glb' });
+    expect(guideReviewOptions(new URLSearchParams())).toEqual({ world: false, presence: false, popPeek: false, continuous: false, travelHeading: false, cue: null, hint: true, asset: 'guide-review-red-panda.glb' });
+    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guideHint=0'))).toEqual({ world: true, presence: false, popPeek: false, continuous: false, travelHeading: false, cue: null, hint: false, asset: 'guide-review-red-panda.glb' });
   });
 
   it('only enables the travel heading on the continuous world opt-in', () => {

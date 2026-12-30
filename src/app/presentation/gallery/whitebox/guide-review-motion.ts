@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BOARD_THICKNESS } from './board-finish';
+import { guidePresenceEnabled } from './guide-review-placement';
 import { boardDimensions } from './board-dimensions';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
 
@@ -18,9 +19,11 @@ export function guideReviewOptions(params: URLSearchParams) {
   const model = params.get('guideModel');
   const continuous = world && params.get('guideFollow') === 'continuous';
   const cue = params.get('guideCue');
+  const presence = guidePresenceEnabled(params);
   return {
     world,
-    popPeek: world && params.get('guidePeek') === 'pop',
+    presence,
+    popPeek: world && (presence || params.get('guidePeek') === 'pop'),
     continuous,
     travelHeading: continuous && params.get('guideHeading') === 'travel',
     cue: continuous && (cue === 'turn' || cue === 'arm' || cue === 'lead') ? cue : null,
@@ -65,7 +68,7 @@ function projectedBounds(
 
 export function makeGuidePath(
   board: THREE.Mesh | undefined, slot: ScreenRect | undefined, camera: THREE.PerspectiveCamera,
-  width: number, height: number, bounds: THREE.Box3, above = false,
+  width: number, height: number, bounds: THREE.Box3, above = false, followDepth = 4.2,
 ): GuidePath | undefined {
   const unit = (depth: number) => 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / height;
   const rotation = camera.quaternion.clone().multiply(
@@ -84,7 +87,7 @@ export function makeGuidePath(
       new THREE.Vector3((px - width / 2) * unit(depth), (height / 2 - py) * unit(depth), -depth)
         .applyMatrix4(camera.matrixWorld);
     from = world(x + slot.width * 0.52, y - slot.height * 0.12, 6.7);
-    to = world(x, y, 4.2);
+    to = world(x, y, followDepth);
     scale = slot.width * unit(4.2) * 0.64;
   }
   return { from, to, rotation, scale, clearance: projectedBounds(from, to, scale, camera, width, height, bounds, rotation) };

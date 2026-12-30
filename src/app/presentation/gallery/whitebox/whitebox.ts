@@ -10,6 +10,7 @@ import type { PerfSnapshot } from './perf-meter';
 import { hudTrialClass, parseHudTrial, type HudTrial } from './hud-trial';
 import { parseBackTrial, parseTourEndTrial, parseUiStateTrial, parseZoomHint, type BackTrial, type TourEndTrial, type UiStateTrial } from './ui-state-trial';
 import { mapAriaLabel } from './map-draw';
+import { guidePresenceEnabled } from './guide-review-placement';
 import { canShowPlayAffordance, initialVideoUiState, isVideoViewing, parseVideoTrial, reduceVideoUi, VIDEO_MOCK_NOTE, videoFocusSelector, type VideoTrial, type VideoUiState } from './video-ui';
 import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from './video-projection';
 
@@ -24,7 +25,12 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
         <div #stats class="stats" [hidden]="!debug || hidePanel || clearZoomOpen()" aria-label="描画情報">描画を準備中…</div>
         <div class="hud" [class.idle]="idle() && !touring()" [class.open]="profileOpen()" [class.focused]="position() > 0" [class.touring]="touring()" [class.zoom-open]="clearZoomOpen()" [class.hud-trial-frame]="trialHudClass() === 'hud-trial-frame'" [class.hud-trial-bracket]="trialHudClass() === 'hud-trial-bracket'" [attr.inert]="clearZoomOpen() ? '' : null">
           <header class="hud-header">
-            <div class="wordmark"><span>MGK</span><span class="wordmark-rest">// PORTFOLIO</span></div>
+            <div class="wordmark"><span>MGK</span><span class="wordmark-rest">// PORTFOLIO</span>
+              @if (guidePresence) {
+                <button type="button" class="guide-profile-access" (click)="toggleGuideProfile()"
+                  aria-label="代理ちゃんのプロフィール" aria-controls="guide-profile" [attr.aria-expanded]="profileOpen()">代理ちゃん</button>
+              }
+            </div>
             @if (position()) { <button type="button" class="stage-close" (click)="command('release')" aria-label="詳細を閉じる"><span class="hud-label">CLOSE</span></button> }
             @else if (nearRetreat() && !target() && !profileOpen()) {
               <button type="button" class="stage-close" (click)="backAway()" aria-label="作品から少し離れる"><span class="hud-label">少し離れる</span></button>
@@ -34,9 +40,13 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
             <canvas #map width="100" height="100" [attr.aria-label]="mapLabel()"></canvas>
           </div>
           @if (profileOpen()) {
-            <section class="profile" aria-label="プロフィール">
+            <section class="profile" id="guide-profile" aria-label="プロフィール">
               <img src="img/icon.png" alt="MGKのアイコン">
-              <div><strong>MGK</strong><p>X(Twitter)では主に実況者のファンアートを描いたり、動画を制作したりしています。</p>
+              <div><strong>MGK</strong>
+                @if (guidePresence) {
+                  <button class="guide-profile-close" type="button" (click)="toggleGuideProfile()" aria-label="プロフィールを閉じる">閉じる</button>
+                }
+                <p>X(Twitter)では主に実況者のファンアートを描いたり、動画を制作したりしています。</p>
                 <a href="https://x.com/KMG__mgk" target="_blank" rel="noopener noreferrer">X(Twitter)</a><a href="https://www.youtube.com/@mgk9472" target="_blank" rel="noopener noreferrer">YouTube</a><br><a routerLink="/">現行ギャラリーへ</a></div>
             </section>
           }
@@ -61,7 +71,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
                   <button type="button" class="zoom-access" (click)="openZoom($event)" aria-label="Enlarge image">ZOOM</button>
                 }
               }
-              @if (!target() && !touring()) {
+              @if (!guidePresence && !target() && !touring()) {
                 <button type="button" class="pill about" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()"><span class="hud-label">ABOUT</span></button>
               }
             </div>
@@ -246,6 +256,16 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly layout = signal<LayoutName | 'winding'>('winding');
   readonly touring = signal(false);
   readonly profileOpen = signal(false);
+  readonly guidePresence = guidePresenceEnabled(new URLSearchParams(window.location.search));
+
+  toggleGuideProfile(): void {
+    const opening = !this.profileOpen();
+    this.profileOpen.set(opening);
+    requestAnimationFrame(() => {
+      const selector = opening ? '.guide-profile-close' : '.guide-profile-access';
+      this.container.nativeElement.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+    });
+  }
   readonly idle = signal(false);
   readonly target = signal(0);
   readonly position = signal(0);
@@ -349,6 +369,11 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     const canvas = document.createElement('canvas');
     if (this.uiState() === 'clear') canvas.tabIndex = -1;
     canvas.addEventListener('pointermove', event => {
+      if (this.guidePresence && event.pointerType === 'mouse') {
+        const overGuide = this.engine?.isGuideProfileAt(event.clientX, event.clientY);
+        canvas.title = overGuide ? '代理ちゃんのプロフィール' : '';
+        if (overGuide) { canvas.style.cursor = 'pointer'; return; }
+      }
       if (event.pointerType !== 'mouse' || this.uiState() !== 'clear' || !this.engine?.isFocusSettled()) {
         canvas.style.cursor = '';
         return;
@@ -393,6 +418,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
       if (position) this.wake();
     });
     this.engine.setZoomListener(() => this.openZoom());
+    if (this.guidePresence) this.engine.setGuideProfileListener(() => this.toggleGuideProfile());
     this.engine.setNearRetreatListener(available => this.nearRetreat.set(available));
     this.startVideoUiLoop();
     queueMicrotask(() => {
@@ -414,6 +440,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
     });
     window.addEventListener('keydown', event => {
       this.engage();
+      if (event.key === 'Escape' && this.guidePresence && this.profileOpen()) { this.toggleGuideProfile(); return; }
       if (event.key === 'Escape' && this.videoViewing()) { this.closeVideoMock(); return; }
       if (event.key === 'Tab' && this.videoViewing()) {
         event.preventDefault();

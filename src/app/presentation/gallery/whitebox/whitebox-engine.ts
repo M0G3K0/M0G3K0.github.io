@@ -80,6 +80,7 @@ export class WhiteboxEngine {
   private selectionListener?: (target: number, position: number, total: number, title: string, kind: string) => void;
   private get displayed(): number { return this.uiState === 'clear' ? this.arrived : this.selected; }
   private zoomListener?: () => void;
+  private guideProfileListener?: () => void;
   private previousTime = 0;
   private elapsed = 0;
   private frames = 0;
@@ -257,6 +258,8 @@ export class WhiteboxEngine {
     if (paused) { this.stopTour(); this.input.clear(); }
   }
   setMap(canvas: HTMLCanvasElement): void { this.mapCanvas = canvas; }
+  setGuideProfileListener(listener: () => void): void { this.guideProfileListener = listener; }
+
   setZoomListener(listener: () => void): void { this.zoomListener = listener; }
   private notifySelection(): void {
     const board = this.activeBoards[this.displayed];
@@ -482,10 +485,32 @@ export class WhiteboxEngine {
     this.command({ type: 'retreat', position: to, near: true });
   }
 
-  private pick(x: number, y: number): void {
+  private canvasRay(x: number, y: number): THREE.Raycaster {
     const rect = this.renderer.domElement.getBoundingClientRect();
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1), this.camera);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1), this.camera);
+    return ray;
+  }
+
+  isGuideProfileAt(x: number, y: number): boolean {
+    if (!this.guideReview?.presence || this.paused) return false;
+    const ray = this.canvasRay(x, y);
+    return this.hitsGuideProfile(ray);
+  }
+
+  private hitsGuideProfile(ray: THREE.Raycaster): boolean {
+    const distance = this.guideReview?.profileHit(ray);
+    if (distance === undefined) return false;
+    return !ray.intersectObjects(this.activeBoards, true).some(hit => hit.distance < distance
+      && hit.object.userData['artworkFace']);
+  }
+
+  private pick(x: number, y: number): void {
+    const raycaster = this.canvasRay(x, y);
+    if (this.guideProfileListener && this.hitsGuideProfile(raycaster)) {
+      this.guideProfileListener();
+      return;
+    }
     const hits = raycaster.intersectObjects(this.activeBoards, true);
     for (const hit of hits) {
       if (!hit.object.userData['artworkFace']) continue;
@@ -561,7 +586,7 @@ export class WhiteboxEngine {
         manualWalk: this.navigation.isManualWalking() && !this.navigation.isTouring(),
         paused: this.paused || document.hidden,
         artwork,
-        eligibleWork: work === 0 || work === 7 ? work : -1,
+        eligibleWork: typeof work === 'number' && (this.guideReview.presence || work === 0 || work === 7) ? work : -1,
         boards: this.activeBoards,
       });
     }

@@ -3,6 +3,11 @@ import type { ScreenRect, ViewportSize } from './video-projection';
 export type PeekDelay = 0 | 4 | 10;
 export type GuidePhase = 'entrance' | 'follow' | 'peek';
 
+export function guidePresenceEnabled(params: URLSearchParams): boolean {
+  return params.get('guidePresence') === '1' && params.get('guideMotion') === 'world'
+    && params.get('guideFollow') === 'continuous' && guideReviewDelay(params) !== null;
+}
+
 export function guideReviewDelay(params: URLSearchParams): PeekDelay | null {
   if (params.get('debug') !== '1') return null;
   switch (params.get('guideReview')) {
@@ -48,5 +53,15 @@ export function guideFollowSlot(view: ViewportSize, obstacles: ScreenRect[]): Sc
     left: view.width * x - size / 2, top: view.height * y - size / 2, width: size, height: size,
   }))).find(rect => rect.left >= 12 && rect.left + size < view.width - 12
     && rect.top >= 12 && rect.top + size < view.height - 12
+    && !obstacles.some(obstacle => overlaps(rect, obstacle, 8)));
+}
+
+
+export function guidePresenceSlot(view: ViewportSize, obstacles: ScreenRect[]): ScreenRect | undefined {
+  const size = Math.min(104, Math.max(58, view.width * 0.18));
+  return [0.79, 0.22, 0.68, 0.32].flatMap(x => [0.62, 0.55, 0.69, 0.46].map(y => ({
+    left: view.width * x - size / 2, top: view.height * y - size / 2, width: size, height: size,
+  }))).find(rect => rect.left >= 12 && rect.left + size <= view.width - 12
+    && rect.top >= 12 && rect.top + size <= view.height - 12
     && !obstacles.some(obstacle => overlaps(rect, obstacle, 8)));
 }

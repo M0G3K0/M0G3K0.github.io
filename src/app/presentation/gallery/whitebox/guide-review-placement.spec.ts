@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guideFollowSlot, guideReviewDelay, guideSlot } from './guide-review-placement';
+import { guideFollowSlot, guidePresenceEnabled, guidePresenceSlot, guideReviewDelay, guideSlot } from './guide-review-placement';
 
 describe('red panda review', () => {
   it('requires both explicit debug and one of the three review values', () => {
@@ -31,5 +31,20 @@ describe('red panda review', () => {
     const alternate = guideFollowSlot(view, [initial])!;
     expect(alternate.top).not.toBe(initial.top);
     expect(guideFollowSlot(view, [{ left: 0, top: 0, ...view }])).toBeUndefined();
+  });
+
+  it('restricts the presence comparison to explicitly enabled world following', () => {
+    const query = 'guidePresence=1&guideMotion=world&guideFollow=continuous&guideReview=4';
+    expect(guidePresenceEnabled(new URLSearchParams(query))).toBe(false);
+    expect(guidePresenceEnabled(new URLSearchParams(query + '&debug=1'))).toBe(true);
+  });
+
+  it('selects a low screen slot and avoids both edges and obstructed space', () => {
+    const view = { width: 320, height: 693 };
+    const right = guidePresenceSlot(view, [])!;
+    expect(right.top).toBeGreaterThan(view.height / 2);
+    const left = guidePresenceSlot(view, [{ left: 160, top: 0, width: 160, height: 693 }])!;
+    expect(left.left + left.width).toBeLessThan(160);
+    expect(guidePresenceSlot(view, [{ left: 0, top: 0, ...view }])).toBeUndefined();
   });
 });
