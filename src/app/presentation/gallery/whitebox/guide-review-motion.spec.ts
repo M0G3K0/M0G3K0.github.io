@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { coveredOverlap, guidePathFraction, guideReviewOptions, peekPose } from './guide-review-motion';
+import { coveredOverlap, guidePathFraction, guideReviewOptions, makePopPeekPath, peekPose } from './guide-review-motion';
 
 describe('world guide motion', () => {
   it('uses the world staging and optional text only when explicitly selected', () => {
-    expect(guideReviewOptions(new URLSearchParams())).toEqual({ world: false, continuous: false, travelHeading: false, cue: null, hint: true, asset: 'guide-review-red-panda.glb' });
-    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guideHint=0'))).toEqual({ world: true, continuous: false, travelHeading: false, cue: null, hint: false, asset: 'guide-review-red-panda.glb' });
+    expect(guideReviewOptions(new URLSearchParams())).toEqual({ world: false, popPeek: false, continuous: false, travelHeading: false, cue: null, hint: true, asset: 'guide-review-red-panda.glb' });
+    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guideHint=0'))).toEqual({ world: true, popPeek: false, continuous: false, travelHeading: false, cue: null, hint: false, asset: 'guide-review-red-panda.glb' });
   });
 
   it('only enables the travel heading on the continuous world opt-in', () => {
@@ -61,5 +61,33 @@ describe('world guide motion', () => {
     expect(guidePathFraction(true, 2.225)).toBeCloseTo(0.5);
     expect(guidePathFraction(true, 2.5)).toBe(0);
     expect(guidePathFraction(false, 1)).toBe(1);
+  });
+
+  it('opts into a quick peek only in world mode', () => {
+    expect(guideReviewOptions(new URLSearchParams('guidePeek=pop')).popPeek).toBe(false);
+    expect(guideReviewOptions(new URLSearchParams('guideMotion=world&guidePeek=pop')).popPeek).toBe(true);
+    expect(guidePathFraction(true, 0, true)).toBe(0);
+    expect(guidePathFraction(true, 0.25, true)).toBeGreaterThan(0.85);
+    expect(guidePathFraction(true, 0.32, true)).toBeCloseTo(1);
+    expect(guidePathFraction(true, 0.6, true)).toBeCloseTo(0.90);
+    expect(guidePathFraction(true, 1.85, true)).toBe(0);
+  });
+
+  it.each([1, -1])('keeps both corners safely behind the artwork from side %s', side => {
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(4, 2));
+    const camera = new THREE.PerspectiveCamera(50, 0.5, 0.1, 100);
+    camera.position.set(0.4, 0, side * 5);
+    camera.lookAt(board.position);
+    camera.updateMatrixWorld(true);
+    const model = new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5));
+    const right = makePopPeekPath(board, camera, 390, 844, model, 'right')!;
+    const left = makePopPeekPath(board, camera, 390, 844, model, 'left')!;
+    expect(right.to.x * side).toBeGreaterThan(0);
+    expect(left.to.x * side).toBeLessThan(0);
+    for (const path of [right, left]) {
+      expect(path.to.y).toBeGreaterThan(path.from.y);
+      expect(path.to.z * side).toBeLessThan(-path.scale * model.max.length());
+      expect(path.from.z).toBeCloseTo(path.to.z, 8);
+    }
   });
 });

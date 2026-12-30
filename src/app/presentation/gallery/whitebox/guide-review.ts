@@ -5,7 +5,7 @@ import { GuideCue, GUIDE_CUE_DURATION } from './guide-cue';
 import { GuideFollow, GuideHeading } from './guide-follow';
 import { boardDimensions } from './board-dimensions';
 import { guideFollowSlot, guideSlot, overlaps, type GuidePhase, type PeekDelay } from './guide-review-placement';
-import { coveredOverlap, guidePathFraction, makeGuidePath, type GuidePath, type guideReviewOptions } from './guide-review-motion';
+import { coveredOverlap, guidePathFraction, makeGuidePath, makePopPeekPath, type GuidePath, type PeekCorner, type guideReviewOptions } from './guide-review-motion';
 import { rectFromNdcCorners, type ScreenRect } from './video-projection';
 
 interface GuideFrame {
@@ -193,6 +193,8 @@ export class GuideReview {
     if (!this.model || blocked || (!this.options.continuous && (moved || turned))) { this.hide(); return; }
 
     const phase = this.desiredPhase(frame);
+    if (frame.artwork) this.container.dataset['guidePeekState'] = phase === 'peek' ? 'checking' : 'waiting';
+    else delete this.container.dataset['guidePeekState'];
     if (!phase) { this.hide(); return; }
     const { clientWidth: width, clientHeight: height } = this.container;
     const viewport = `${width}x${height}`;
@@ -227,19 +229,53 @@ export class GuideReview {
     }
     if (worldMotion) {
       if (phase === 'peek' && (!frame.artwork || frame.artwork.userData['fadeOpacity'] < 0.99)) {
+        this.container.dataset['guidePeekState'] = 'fade';
         this.hide();
         return;
       }
-      const clear = (path: GuidePath | undefined): path is GuidePath => !!path
-        && !obstacles.some((rect, i) => overlaps(path.clearance, rect, 3)
-          && (i >= artworkCount || !coveredOverlap(path.clearance, rect, artwork)))
-        && (phase !== 'peek' || (path.clearance.left >= 8 && path.clearance.top >= 8
-          && path.clearance.left + path.clearance.width <= width - 8));
-      const candidate = (above: boolean) =>
-        makeGuidePath(frame.artwork, slot, this.camera, width, height, this.bounds, above);
-      let path = this.path ?? candidate(false);
-      if (!this.path && !clear(path) && phase === 'peek') path = candidate(true);
-      if (!clear(path)) { this.hide(); return; }
+      const pop = phase === 'peek' && this.options.popPeek;
+      const rejection = (path?: GuidePath): string | undefined => {
+        if (!path) return 'depth';
+        const { left, top, width: span, height: rise } = path.clearance;
+        if (phase === 'peek' && (left < 8 || top < 8 || left + span > width - 8
+          || (pop && top + rise > height - 8))) return 'viewport';
+        if (obstacles.some((rect, i) => i >= artworkCount && overlaps(path.clearance, rect, 3))) return 'hud';
+        if (obstacles.some((rect, i) => i < artworkCount && overlaps(path.clearance, rect, 3)
+          && !coveredOverlap(path.clearance, rect, artwork))) return 'artwork';
+        return;
+      };
+      let path = this.path;
+      const failures: string[] = [];
+      if (!path && pop && frame.artwork) {
+        const corners: PeekCorner[] = ['right', 'left', 'right-inset', 'left-inset'];
+        for (const corner of corners) {
+          const candidate = makePopPeekPath(frame.artwork, this.camera, width, height, this.bounds, corner);
+          const reason = rejection(candidate);
+          if (candidate && !reason) {
+            path = candidate;
+            this.container.dataset['guidePeekCorner'] = corner;
+            break;
+          }
+          failures.push(`${corner}:${reason}`);
+        }
+      } else if (!path) {
+        path = makeGuidePath(frame.artwork, slot, this.camera, width, height, this.bounds);
+        if (phase === 'peek' && rejection(path)) {
+          failures.push('outer:' + rejection(path));
+          path = makeGuidePath(frame.artwork, slot, this.camera, width, height, this.bounds, true);
+        }
+      }
+      const reason = rejection(path);
+      if (!path || reason) {
+        this.container.dataset['guidePeekState'] = 'safe-path';
+        this.container.dataset['guidePeekReason'] = [...failures, ...(path && reason ? [reason] : [])].join(',');
+        this.hide();
+        return;
+      }
+      if (phase === 'peek') {
+        this.container.dataset['guidePeekState'] = 'visible-path';
+        delete this.container.dataset['guidePeekReason'];
+      }
       this.path = path;
     } else if (!slot) { this.hide(); return; }
 
@@ -253,13 +289,13 @@ export class GuideReview {
       }
       if (phase === 'peek' && !this.greeted.has(frame.eligibleWork)) {
         this.greeted.add(frame.eligibleWork);
-        this.peekUntil = this.elapsed + 2.5;
+        this.peekUntil = this.elapsed + (this.options.popPeek ? 1.85 : 2.5);
       }
     }
     this.phaseTime += dt;
     if (worldMotion && this.path) {
       const { from, to, rotation, scale } = this.path;
-      this.root.position.lerpVectors(from, to, guidePathFraction(phase === 'peek', this.phaseTime));
+      this.root.position.lerpVectors(from, to, guidePathFraction(phase === 'peek', this.phaseTime, this.options.popPeek));
       if (phase === 'follow') this.root.position.y += Math.sin(this.phaseTime * 2.3) * scale * 0.025;
       this.root.quaternion.copy(rotation);
       this.root.scale.setScalar(scale);
@@ -534,8 +570,9 @@ export class GuideReview {
   private desiredPhase(frame: GuideFrame): GuidePhase | undefined {
     if (frame.artwork) {
       if (!this.delay || frame.eligibleWork < 0) return;
+      const delay = this.options.popPeek && this.delay === 4 ? 0.95 : this.delay;
       if (this.peekUntil > this.elapsed
-        || (this.quiet >= this.delay && !this.greeted.has(frame.eligibleWork))) return 'peek';
+        || (this.quiet >= delay && !this.greeted.has(frame.eligibleWork))) return 'peek';
       return;
     }
     if (this.explored || this.turned || this.options.cue && this.hintDismissed
@@ -567,6 +604,7 @@ export class GuideReview {
     this.phase = undefined;
     this.guideHeading.reset();
     this.path = undefined;
+    delete this.container.dataset['guidePeekCorner'];
     this.container.dataset['guideReviewState'] = 'hidden';
     delete this.container.dataset['guideLeadStage'];
     delete this.container.dataset['guideCueState'];

@@ -20,6 +20,7 @@ export function guideReviewOptions(params: URLSearchParams) {
   const cue = params.get('guideCue');
   return {
     world,
+    popPeek: world && params.get('guidePeek') === 'pop',
     continuous,
     travelHeading: continuous && params.get('guideHeading') === 'travel',
     cue: continuous && (cue === 'turn' || cue === 'arm' || cue === 'lead') ? cue : null,
@@ -89,8 +90,40 @@ export function makeGuidePath(
   return { from, to, rotation, scale, clearance: projectedBounds(from, to, scale, camera, width, height, bounds, rotation) };
 }
 
-export function guidePathFraction(peek: boolean, elapsed: number): number {
+export type PeekCorner = 'right' | 'left' | 'right-inset' | 'left-inset';
+
+export function makePopPeekPath(
+  board: THREE.Mesh, camera: THREE.PerspectiveCamera, width: number, height: number,
+  bounds: THREE.Box3, corner: PeekCorner,
+): GuidePath | undefined {
+  const depth = -board.getWorldPosition(new THREE.Vector3()).applyMatrix4(camera.matrixWorldInverse).z;
+  if (depth < 1.8) return;
+  const scale = 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / height
+    * Math.min(96, Math.max(48, width * 0.127));
+  const rotation = camera.quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(0, 1, 0), corner.startsWith('right') ? -0.20 : 0.20,
+  ));
+  const size = boardDimensions(board);
+  const front = board.worldToLocal(camera.position.clone()).z > 0;
+  const side = (front ? 1 : -1) * (corner.startsWith('right') ? 1 : -1);
+  // Keep even the frontmost corner of the rotated model behind the opaque board.
+  const extent = bounds.getCenter(new THREE.Vector3()).length() + bounds.getSize(new THREE.Vector3()).length() / 2;
+  const behind = front ? -BOARD_THICKNESS - scale * (extent + 0.06) : scale * (extent + 0.06);
+  const edge = side * size.width / 2;
+  const from = board.localToWorld(new THREE.Vector3(edge - side * scale * 0.83, size.height / 2 - scale * 0.82, behind));
+  const inset = corner.endsWith('inset') ? 0.73 : 0.27;
+  const to = board.localToWorld(new THREE.Vector3(edge - side * scale * inset, size.height / 2 + scale * 0.37, behind));
+  return { from, to, rotation, scale, clearance: projectedBounds(from, to, scale, camera, width, height, bounds, rotation) };
+}
+
+export function guidePathFraction(peek: boolean, elapsed: number, pop = false): number {
   if (!peek) return ease(elapsed / 0.95);
+  if (pop) {
+    // Rise promptly, settle slightly from the crest, then duck back behind the frame.
+    const up = ease(elapsed / 0.32);
+    const settle = 1 - 0.10 * ease((elapsed - 0.32) / 0.22);
+    return up * settle * ease((1.85 - elapsed) / 0.35);
+  }
   return Math.min(ease(elapsed / 0.7), ease((2.5 - elapsed) / 0.55));
 }
 
