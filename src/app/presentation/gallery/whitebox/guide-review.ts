@@ -173,10 +173,14 @@ export class GuideReview {
 
   private keepAboveWater(): void {
     if (!this.presence) return;
-    this.root.updateWorldMatrix(true, true);
+    // SkinnedMesh refreshes its inverse bind transform through updateMatrixWorld.
+    this.root.updateMatrixWorld(true);
     // The surface reflector is at 0.001. Use the skinned world vertices, including the current pose.
     const bottom = this.posedBounds.setFromObject(this.root, true).min.y;
-    this.root.position.y += Math.max(0, 0.09 - bottom);
+    if (bottom < 0.09) {
+      this.root.position.y += 0.09 - bottom;
+      this.root.updateMatrixWorld(true);
+    }
     this.container.dataset['guideLowestY'] = Math.max(bottom, 0.09).toFixed(4);
   }
 
