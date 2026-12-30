@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { blocked, findPath, safeMove } from './pathfinding';
-import { nearRetreatPathClear, retreatPathClear } from './retreat-position';
-import { focusWithNeighbors } from './focus-position';
+import { nearRetreatPathClear, retreatPathChecker, retreatPathClear } from './retreat-position';
+import { focusPosition, focusWithNeighbors } from './focus-position';
 import {
   WALK_TRIAL,
   planMove,
@@ -46,6 +46,16 @@ export class Navigation {
   };
   private moveTrial: MoveTrial = 'fixed';
   private focused = false;
+  private sharedFocusRoute = false;
+  private lastFocus?: {
+    target: number; touring: boolean; from: number[]; center: number[];
+    candidates: { face: string; length: number | null; reason: string; stand?: number[] }[];
+    points: number[][]; face?: string; length?: number; turnDegrees?: number;
+  };
+
+  setSharedFocusRoute(enabled: boolean): void { this.sharedFocusRoute = enabled; }
+  focusSnapshot() { return this.lastFocus; }
+
   private allowOtherFocusFace = false;
   isFocusSettled(): boolean { return this.focused && !this.transition && this.selected >= 0; }
   isTransitioning(): boolean { return !!this.transition; }
@@ -143,24 +153,94 @@ export class Navigation {
     this.focused = true;
     this.velocity.set(0, 0, 0);
     const center = board.getWorldPosition(new THREE.Vector3());
+    const start = this.camera.position.clone();
+    const front = new THREE.Vector3(0, 0, 1).transformDirection(board.matrixWorld);
+    const faceOf = (position: THREE.Vector3) => position.clone().sub(center).dot(front) >= 0 ? 'front' : 'back';
+    const lengthOf = (points: THREE.Vector3[]) => points.reduce(
+      (sum, point, i) => sum + point.distanceTo(i ? points[i - 1] : start), 0);
+    const report: NonNullable<Navigation['lastFocus']> = {
+      target: index + 1, touring: this.touring, from: start.toArray(), center: center.toArray(),
+      candidates: [], points: [],
+    };
+    this.lastFocus = report;
     let to = focusWithNeighbors(this.camera, this.boards, index);
     // 縦画面では横長作品の鑑賞位置が別の板に重なることがある。
     // ツアーの着地点が塞がるときだけ、同じ面の正面で最短の空き位置まで下がる。
-    if (this.touring && blocked(to, this.boards)) {
+    if (!this.sharedFocusRoute && this.touring && blocked(to, this.boards)) {
       const outward = to.clone().sub(center).setY(0).normalize();
       for (let i = 0; i < 10 && blocked(to, this.boards); i++) to.addScaledVector(outward, 0.1);
     }
-    let path = findPath(this.camera.position, to, this.boards);
-    // Portrait framing can put the preferred viewing point inside a different board.
-    if (this.allowOtherFocusFace && !this.reachesFocus(path, to)) {
-      to = focusWithNeighbors(this.camera, this.boards, index, true);
-      path = findPath(this.camera.position, to, this.boards);
+    let path: THREE.Vector3[] | null;
+    if (this.sharedFocusRoute) {
+      // Visibility fading must never turn an artwork into a traversable obstacle.
+      const obstacles = this.boards.map(item => {
+        if (!item.userData['passThrough']) return item;
+        const solid = item.clone(false);
+        solid.userData['passThrough'] = false;
+        solid.updateMatrixWorld(true);
+        return solid;
+      });
+      const routeClear = retreatPathChecker(obstacles);
+      const viewClear = retreatPathChecker(obstacles.filter((_, obstacleIndex) => obstacleIndex !== index));
+      let best = Infinity;
+      path = null;
+      for (const side of [1, -1]) {
+        const normal = front.clone().multiplyScalar(side);
+        const pose = focusPosition(this.camera, board, NAVIGATION.focusHeight, NAVIGATION.focusWidth, this.boards, normal);
+        const lateral = new THREE.Vector3(normal.z, 0, -normal.x);
+        // Keep the original framing first. In tight portrait views, try a
+        // nearby oblique or closer stand when the straight sight line is blocked.
+        for (const [extra, sideStep] of [
+          [0, 0], [0.5, 0], [1, 0], [0, 0.8], [0, -0.8], [0, 1.6], [0, -1.6],
+          [-0.8, 0], [-0.8, 1.2], [-0.8, -1.2], [-1.6, 0], [-1.6, 1.2], [-1.6, -1.2],
+          [-2.4, 0], [-2.4, 1.2], [-2.4, -1.2],
+        ]) {
+          const target = pose.clone().addScaledVector(normal, extra).addScaledVector(lateral, sideStep);
+          const face = side > 0 ? 'front' : 'back';
+          if (target.clone().sub(center).dot(normal) < 1 || blocked(target, obstacles)) {
+            report.candidates.push({ face, length: null, reason: 'stand blocked', stand: target.toArray() });
+            continue;
+          }
+          if (!viewClear(target, center)) {
+            report.candidates.push({ face, length: null, reason: 'view blocked', stand: target.toArray() });
+            continue;
+          }
+          const candidate = findPath(start, target, obstacles, routeClear);
+          if (!this.reachesFocus(candidate, target) || !candidate.every((point, i) => routeClear(i ? candidate[i - 1] : start, point))) {
+            report.candidates.push({ face, length: null, reason: 'route blocked', stand: target.toArray() });
+            continue;
+          }
+          const length = lengthOf(candidate);
+          report.candidates.push({ face, length, reason: 'clear', stand: target.toArray() });
+          const score = length + Math.abs(extra) + Math.abs(sideStep) + (side < 0 ? 8 : 0);
+          if (score < best) { best = score; to = target; path = candidate; }
+          break;
+        }
+      }
+    } else {
+      const tryLegacy = () => {
+        const candidate = findPath(start, to, this.boards);
+        const reaches = this.reachesFocus(candidate, to);
+        report.candidates.push({ face: faceOf(to), length: reaches ? lengthOf(candidate) : null, reason: reaches ? 'legacy accepted' : 'legacy blocked' });
+        return candidate;
+      };
+      path = tryLegacy();
+      if (this.allowOtherFocusFace && !this.reachesFocus(path, to)) {
+        to = focusWithNeighbors(this.camera, this.boards, index, true);
+        path = tryLegacy();
+      }
+    }
+    if (this.reachesFocus(path, to)) {
+      report.points = [start, ...path].map(point => point.toArray());
+      report.face = faceOf(to);
+      report.length = lengthOf(path);
     }
     const direction = center.clone().sub(to).normalize();
     let targetYaw = Math.atan2(-direction.x, -direction.z);
     targetYaw = this.yaw + THREE.MathUtils.euclideanModulo(targetYaw - this.yaw + Math.PI, 2 * Math.PI) - Math.PI;
+    report.turnDegrees = Math.abs(THREE.MathUtils.radToDeg(targetYaw - this.yaw));
     if (!this.reachesFocus(path, to)) { this.selected = -1; this.transition = undefined; this.path = []; this.focused = false; this.onSelectionChange(-1); this.stopTour(); return; }
-    this.startPath(path, targetYaw, Math.asin(direction.y));
+    this.startPath(path, targetYaw, Math.asin(direction.y), false, this.sharedFocusRoute);
   }
 
   private reachesFocus(path: THREE.Vector3[] | null, target: THREE.Vector3): path is THREE.Vector3[] {
@@ -188,12 +268,12 @@ export class Navigation {
     this.startPath(path, yaw, pitch);
   }
 
-  private startPath(path: THREE.Vector3[], yaw: number, pitch: number, manualWalk = false): void {
+  private startPath(path: THREE.Vector3[], yaw: number, pitch: number, manualWalk = false, sharedFocus = false): void {
     const points = [this.camera.position.clone(), ...path.map(p => p.clone())];
     const lengths = points.slice(1).map((p, i) => p.distanceTo(points[i]));
     const total = lengths.reduce((a, b) => a + b, 0);
     this.path = [];
-    const walk = planMove(this.moveTrial, this.touring, total);
+    const walk = planMove(this.moveTrial, this.touring && !sharedFocus, total);
     this.transition = {
       points, lengths, total, fromYaw: this.yaw, fromPitch: this.pitch, yaw, pitch, elapsed: 0,
       walk, manualWalk,

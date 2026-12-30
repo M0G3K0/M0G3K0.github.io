@@ -395,6 +395,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
       (window as Window & { __galleryDebug?: unknown }).__galleryDebug = {
         focus: (index: number) => engine.focusWork(index),
         snapshot: () => engine.getLayoutSnapshot(),
+        route: () => engine.getFocusSnapshot(),
         ripple: () => engine.getRippleSnapshot(),
         water: () => engine.getWaterMotionSnapshot(),
         setQuality: (quality: Quality) => engine.setQuality(quality),

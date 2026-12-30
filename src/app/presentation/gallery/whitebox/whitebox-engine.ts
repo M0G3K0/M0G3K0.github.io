@@ -131,6 +131,7 @@ export class WhiteboxEngine {
     this.activeBoards = [...this.boards];
     this.navigation = new Navigation(this.camera, this.activeBoards);
     this.navigation.setMoveTrial(this.moveTrial);
+    this.navigation.setSharedFocusRoute(debug && params.get('route') === 'shared');
     this.navigation.setFocusFaceFallback(this.uiState === 'clear');
     this.input = new NavigationInput(canvas, command => this.command(command), (x, y) => this.pick(x, y));
     Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none' });
@@ -304,6 +305,7 @@ export class WhiteboxEngine {
   setDebugCount(count: number): void { this.debugCount = parseDebugCount(true, String(count)); this.resetView(); }
   getDebugCount(): number { return this.debugCount; }
   focusWork(index: number): void { this.command({ type: 'focus', index }); }
+  getFocusSnapshot() { return this.navigation.focusSnapshot(); }
   getLayoutSnapshot(): {
     aspect: number;
     fov: number;
