@@ -198,7 +198,7 @@ export class Navigation {
           }
           const length = lengthOf(candidate);
           report.candidates.push({ face: faceOf(target), length, reason: 'clear' });
-          const score = length + extra + (side < 0 ? 2 : 0);
+          const score = length + extra + (side < 0 ? 8 : 0);
           if (score < best) { best = score; to = target; path = candidate; }
           break;
         }
