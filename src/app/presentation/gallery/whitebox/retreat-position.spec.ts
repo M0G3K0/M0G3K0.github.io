@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { focusPosition } from './focus-position';
-import { chooseRetreatStand, retreatDistance, retreatPathClear, retreatPosition, retreatViewpoint, RETREAT } from './retreat-position';
+import { chooseRetreatStand, nearRetreatPathClear, retreatDistance, retreatPathClear, retreatPosition, retreatViewpoint, RETREAT } from './retreat-position';
 
 describe('retreat position', () => {
+  it('can back out of an occupied clearance zone without passing through a board', () => {
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    const from = new THREE.Vector3(0, 1.65, 0.4);
+    const safe = new THREE.Vector3(0, 1.65, 2);
+    expect(nearRetreatPathClear(from, safe, [board])).toBe(true);
+    expect(nearRetreatPathClear(from, new THREE.Vector3(0, 1.65, -2), [board])).toBe(false);
+    const behind = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    behind.position.z = 1.3;
+    expect(nearRetreatPathClear(from, safe, [board, behind])).toBe(false);
+  });
+
   it('pulls back from the current viewing face using artwork size and screen span', () => {
     const camera = new THREE.PerspectiveCamera(54, 1265 / 720, 0.1, 800);
     camera.updateProjectionMatrix();

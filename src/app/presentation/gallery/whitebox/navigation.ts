@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { blocked, findPath, safeMove } from './pathfinding';
-import { retreatPathClear } from './retreat-position';
+import { nearRetreatPathClear, retreatPathClear } from './retreat-position';
 import { focusWithNeighbors } from './focus-position';
 import {
   WALK_TRIAL,
@@ -27,7 +27,7 @@ export type Command =
   | { type: 'look'; x: number; y: number }
   | { type: 'focus'; index: number }
   | { type: 'walk'; position: THREE.Vector3 }
-  | { type: 'retreat'; position: THREE.Vector3; lookAt?: THREE.Vector3; via?: THREE.Vector3 }
+  | { type: 'retreat'; position: THREE.Vector3; lookAt?: THREE.Vector3; via?: THREE.Vector3; near?: boolean }
   | { type: 'next' | 'previous' | 'release' };
 
 export class Navigation {
@@ -127,7 +127,7 @@ export class Navigation {
         this.pitch = THREE.MathUtils.clamp(this.pitch - command.y * NAVIGATION.lookSensitivity, -NAVIGATION.pitchLimit, NAVIGATION.pitchLimit);
         break;
       case 'walk': this.walk(command.position); break;
-      case 'retreat': this.retreat(command.position, command.lookAt, command.via); break;
+      case 'retreat': this.retreat(command.position, command.lookAt, command.via, command.near); break;
       case 'focus': this.focus(command.index); break;
       case 'next': if (this.boards.length) this.focus((this.selected + 1 + this.boards.length) % this.boards.length); break;
       case 'previous': if (this.boards.length) this.focus((this.selected < 0 ? 0 : this.selected - 1 + this.boards.length) % this.boards.length); break;
@@ -173,11 +173,11 @@ export class Navigation {
     if (path.length) this.startPath(path, this.yaw, this.pitch, true);
   }
 
-  private retreat(position: THREE.Vector3, lookAt?: THREE.Vector3, via?: THREE.Vector3): void {
+  private retreat(position: THREE.Vector3, lookAt?: THREE.Vector3, via?: THREE.Vector3, near = false): void {
     this.focused = false; this.onSelectionChange(-1); this.velocity.set(0, 0, 0);
     const path = via ? [via.clone(), position.clone()] : [position.clone()];
     const points = [this.camera.position, ...path];
-    if (points.slice(1).some((point, index) => !retreatPathClear(points[index], point, this.boards))) return;
+    if (points.slice(1).some((point, index) => !(near ? nearRetreatPathClear : retreatPathClear)(points[index], point, this.boards))) return;
     let yaw = this.yaw, pitch = this.pitch;
     if (lookAt) {
       const direction = lookAt.clone().sub(position).normalize();
@@ -304,7 +304,7 @@ export class Navigation {
 
 export class NavigationInput {
   private readonly keys = new Set<string>();
-  private pointer?: { id: number; x: number; y: number; startX: number; startY: number; started: number; dragged: boolean };
+  private pointer?: { id: number; x: number; y: number; startX: number; startY: number; started: number; dragged: boolean; canceledTap?: boolean };
   private readonly abort = new AbortController();
   constructor(private readonly canvas: HTMLCanvasElement, private readonly send: (command: Command) => void, private readonly pick: (x: number, y: number) => void) {
     const options = { signal: this.abort.signal };
@@ -317,7 +317,11 @@ export class NavigationInput {
     window.addEventListener('keyup', e => { this.keys.delete(e.code); this.move(); }, options);
     window.addEventListener('blur', () => { this.keys.clear(); this.move(); this.pointer = undefined; }, options);
     canvas.addEventListener('pointerdown', e => {
-      if (this.pointer || e.button !== 0) return;
+      if (e.button !== 0) return;
+      if (this.pointer) {
+        if (e.pointerType === 'touch') this.pointer.canceledTap = true;
+        return;
+      }
       this.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, started: performance.now(), dragged: false };
       canvas.setPointerCapture(e.pointerId);
     }, options);
@@ -332,7 +336,7 @@ export class NavigationInput {
       const p = this.pointer;
       if (!p || p.id !== e.pointerId) return;
       this.pointer = undefined;
-      if (!p.dragged && performance.now() - p.started < 600) this.pick(e.clientX, e.clientY);
+      if (!p.dragged && !p.canceledTap && performance.now() - p.started < 600) this.pick(e.clientX, e.clientY);
     }, options);
     canvas.addEventListener('pointercancel', () => { this.pointer = undefined; }, options);
     canvas.addEventListener('lostpointercapture', () => { this.pointer = undefined; }, options);

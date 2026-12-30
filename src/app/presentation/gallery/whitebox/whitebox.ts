@@ -5,7 +5,6 @@ import { parseDustTrial, parseWalkRippleTrial, parseWaterLook } from './water-tr
 import { Quality } from './environment';
 import { WhiteboxEngine } from './whitebox-engine';
 import { EdgeFinish } from './board-finish';
-import { selectedIndexLabel } from './hud-index';
 import { isUsableMoviePoster, LOD_TRIALS, nextMoviePosterFallback, type LodTrial } from './artwork-lod';
 import type { PerfSnapshot } from './perf-meter';
 import { hudTrialClass, parseHudTrial, type HudTrial } from './hud-trial';
@@ -26,7 +25,10 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
         <div class="hud" [class.idle]="idle() && !touring()" [class.open]="profileOpen()" [class.focused]="position() > 0" [class.touring]="touring()" [class.zoom-open]="clearZoomOpen()" [class.hud-trial-frame]="trialHudClass() === 'hud-trial-frame'" [class.hud-trial-bracket]="trialHudClass() === 'hud-trial-bracket'" [attr.inert]="clearZoomOpen() ? '' : null">
           <header class="hud-header">
             <div class="wordmark"><span>MGK</span><span class="wordmark-rest">// PORTFOLIO</span></div>
-            @if (position()) { <button type="button" class="pill back" (click)="command('release')"><span class="hud-label">← BACK</span></button> }
+            @if (position()) { <button type="button" class="stage-close" (click)="command('release')" aria-label="詳細を閉じる"><span class="hud-label">CLOSE</span></button> }
+            @else if (nearRetreat() && !target() && !profileOpen()) {
+              <button type="button" class="stage-close" (click)="backAway()" aria-label="作品から少し離れる"><span class="hud-label">少し離れる</span></button>
+            }
           </header>
           <div class="map-wrap" [class.map-clear]="uiState() === 'clear'">
             <canvas #map width="100" height="100" [attr.aria-label]="mapLabel()"></canvas>
@@ -39,11 +41,15 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
             </section>
           }
           @if (position()) {
-            <div class="work-info" aria-live="polite"><strong>{{ title() }}</strong><span>{{ kind() }}</span></div>
+            <div class="work-info" aria-live="polite">
+              <div class="index"><span>{{ position() < 10 ? '0' + position() : position() }}</span> / {{ total() }}</div>
+              <div class="work-title"><strong>{{ title() }}</strong><span>{{ kind() }}</span></div>
+            </div>
           }
           <nav class="controls" aria-label="ギャラリー操作">
             <div class="row primary">
-              @if (target()) {
+              <button type="button" class="pill tour" (click)="touring() ? stopTour() : startTour()"><span class="hud-label">{{ touring() ? '■ STOP' : '▶ TOUR' }}</span></button>
+              @if (position()) {
                 <button type="button" class="pill" (click)="command('previous')" aria-label="前の作品"><span class="hud-label">‹ PREV</span></button>
                 <button type="button" class="pill" (click)="command('next')" aria-label="次の作品"><span class="hud-label">NEXT ›</span></button>
                 @if (showNavPlay()) {
@@ -55,17 +61,11 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
                   <button type="button" class="zoom-access" (click)="openZoom($event)" aria-label="Enlarge image">ZOOM</button>
                 }
               }
-              @if (touring() || !target() || (uiState() === 'clear' && position())) {
-                <button type="button" class="pill tour" (click)="touring() ? stopTour() : startTour()"><span class="hud-label">{{ touring() ? '■ STOP' : position() ? '▶ TOUR FROM HERE' : '▶ TOUR' }}</span></button>
-              }
               @if (!target() && !touring()) {
                 <button type="button" class="pill about" (click)="profileOpen.set(!profileOpen())" [attr.aria-expanded]="profileOpen()"><span class="hud-label">ABOUT</span></button>
               }
             </div>
           </nav>
-          @if (indexLabel()) {
-            <div class="index" aria-live="polite"><span>{{ position() < 10 ? '0' + position() : position() }}</span> / {{ total() }}</div>
-          }
         </div>
         @if (showCenterPlay()) {
           <button #videoPlay type="button" class="video-play" [attr.inert]="clearZoomOpen() ? '' : null" [style.left.px]="playLeft()" [style.top.px]="playTop()" (click)="openVideoMock($event)" aria-label="動画を再生">
@@ -87,7 +87,7 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
         @if (zoomUrl()) {
           @if (uiState() === 'clear') {
             <div #zoomDialog class="zoom zoom-clear" role="dialog" aria-modal="true" aria-label="画像の拡大" tabindex="-1">
-              <button #zoomClose type="button" class="zoom-close" (click)="closeZoom()" aria-label="閉じる / CLOSE"><span class="hud-label">CLOSE</span></button>
+              <button #zoomClose type="button" class="zoom-close stage-close" (click)="closeZoom()" aria-label="閉じる / CLOSE"><span class="hud-label">CLOSE</span></button>
               <div #zoomView class="zoom-view" [class.zoomed]="zoomScale() > 1" [class.grabbing]="zoomGrabbing()" (wheel)="zoomWheel($event)" (pointerdown)="zoomPointerDown($event)" (pointermove)="zoomPointerMove($event)" (pointerup)="zoomPointerUp($event)" (pointercancel)="zoomPointerUp($event)" (lostpointercapture)="zoomPointerUp($event)" (dblclick)="zoomDoubleClick($event)">
                 <img [src]="zoomUrl()" alt="選択中の作品" draggable="false" [style.transform]="'translate(' + zoomX() + 'px,' + zoomY() + 'px) scale(' + zoomScale() + ')' " (load)="onZoomPosterLoad($event)" (error)="fallbackZoomPoster()">
               </div>
@@ -155,7 +155,10 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .hud-header { position:absolute; top:20px; left:24px; display:grid; justify-items:start; gap:6px; }
     .wordmark { display:flex; align-items:baseline; gap:.45em; font-size:13px; font-weight:600; letter-spacing:.06em; }
     .wordmark-rest { font-size:11px; font-weight:600; color:rgba(29,48,57,.58); letter-spacing:.08em; }
-    .back { margin-left:0; }
+    .whitebox { --close-top:48px; --close-left:24px; }
+    .stage-close { position:absolute; top:var(--close-top); left:var(--close-left); width:82px; min-height:44px; white-space:nowrap; z-index:1; }
+    .hud-header .stage-close { top:calc(var(--close-top) - 20px); left:0; }
+    .hud .stage-close { min-height:44px; }
     .map-wrap { position:absolute; top:20px; right:24px; } .map-wrap canvas { display:block; width:80px; height:80px; }
     /* Preserve the minimap's clearance from the guide's world-space poses. */
     .map-clear { padding-bottom:12px; }
@@ -163,10 +166,10 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .profile { position:absolute; right:24px; top:112px; display:flex; gap:12px; width:min(300px,calc(100% - 48px)); padding:12px; border-left:1px solid currentColor; background:var(--surface); font-size:12px; }
     .profile img { width:48px; height:48px; object-fit:cover; border-radius:50%; }
     .profile p { margin:5px 0 8px; } .profile a { color:inherit; margin-right:12px; }
-    .work-info { position:absolute; left:24px; bottom:76px; display:grid; gap:2px; max-width:30%; } .work-info strong { font-size:14px; } .work-info span { font-size:10px; text-transform:uppercase; }
+    .work-info { position:absolute; left:24px; bottom:76px; display:flex; align-items:center; gap:12px; max-width:calc(100% - 48px); } .work-title { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere; } .work-info strong { font-size:14px; } .work-title span { font-size:10px; text-transform:uppercase; }
     .controls { position:absolute; left:16px; bottom:16px; display:flex; gap:3px; align-items:end; }
     .row { display:flex; align-items:center; flex-wrap:wrap; gap:1px; } .row > span { padding:5px 8px; font-size:10px; }
-    .index { position:absolute; right:24px; bottom:24px; text-align:right; font-size:13px; } .index > span { font-size:36px; font-weight:200; }
+    .index { flex:none; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; } .index > span { font-size:36px; font-weight:200; }
     .zoom-access { position:absolute; width:1px; height:1px; padding:0; min-width:0; min-height:0; overflow:hidden; clip-path:inset(50%); }
     .zoom-access:focus-visible { position:static; width:auto; height:auto; clip-path:none; overflow:visible; min-width:40px; min-height:40px; padding:5px 8px; }
     .zoom { position:absolute; inset:0; z-index:5; background:rgba(10,16,20,.95); display:grid; grid-template-rows:auto 1fr auto; color:white; }
@@ -174,8 +177,8 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .zoom-view { overflow:auto; display:grid; place-items:center; touch-action:none; }
     .zoom-view img { max-width:90%; max-height:70vh; transform-origin:center; -webkit-user-drag:none; user-select:none; }
     .zoom-controls { display:flex; justify-content:center; }
-    .zoom-clear { background:#0a1014; outline:none; }
-    .zoom-clear .zoom-close { justify-self:end; margin:12px 16px 0; min-width:44px; min-height:44px; padding:6px 8px; background:transparent; border:0; color:#f4f7f8; cursor:pointer; appearance:none; -webkit-appearance:none; box-shadow:none; }
+    .zoom-clear { background:#0a1014; outline:none; grid-template-rows:minmax(0,1fr) auto auto; }
+    .zoom-clear .zoom-close { margin:0; min-width:44px; min-height:44px; padding:6px 8px; background:transparent; border:0; color:#f4f7f8; cursor:pointer; appearance:none; -webkit-appearance:none; box-shadow:none; }
     .zoom-clear .zoom-close:focus-visible { outline:1px solid rgba(244,247,248,.7); outline-offset:3px; }
     .zoom-clear .zoom-close .hud-label { display:inline-flex; align-items:center; min-height:28px; text-shadow:0 0 1px rgba(10,16,20,.9), 0 0 6px rgba(10,16,20,.7); }
     .zoom-clear .zoom-close .hud-label::before { content:"["; margin-right:.28em; }
@@ -190,14 +193,27 @@ import { avoidHudOverlap, fitFacingPlayer, letterbox16x9, type ScreenRect } from
     .hud.zoom-open { opacity:0 !important; }
     .stats,.debug,.fallback { position:absolute; z-index:3; color:#222; background:rgba(255,255,255,.95); padding:8px; font:12px/1.5 sans-serif; }
     .stats { top:8px; left:8px; pointer-events:none; } .debug { right:8px; top:55px; max-width:70%; } .fallback { inset:0; display:grid; place-content:center; text-align:center; font-size:16px; }
-    @media(max-width:600px) { .hud-header { top:12px; left:16px; } .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; } .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; } .map-clear canvas { width:68px; height:68px; } .controls { left:8px; bottom:8px; max-width:calc(100% - 84px); flex-wrap:wrap; } .hud button { min-width:40px; min-height:40px; padding:4px 6px; } .hud button.pill { padding:0 11px; } .index { right:16px; bottom:16px; } .index > span { font-size:28px; font-weight:200; } .work-info { left:16px; bottom:68px; max-width:65%; } .hud.focused .work-info { bottom:112px; max-width:70%; } .hud.focused .row .tour,.hud.touring .row .tour { flex-basis:100%; } .profile { right:16px; top:80px; } }
-    @media (max-width:340px) {
-      .map-clear { top:calc(12px + env(safe-area-inset-top,0px)); padding-bottom:14px; }
-      .controls { bottom:calc(14px + env(safe-area-inset-bottom,0px)); max-width:calc(100% - 96px); }
-      .hud.touring .controls,.hud.focused .controls { width:100%; }
-      .hud.focused .work-info { bottom:calc(118px + env(safe-area-inset-bottom,0px)); }
-      .index { bottom:calc(14px + env(safe-area-inset-bottom,0px)); }
+    .controls .tour { flex:0 0 84px; }
+    .controls .row.primary { gap:4px; }
+    @media(max-width:600px) {
+      .whitebox { --close-top:calc(38px + env(safe-area-inset-top,0px)); --close-left:16px; }
+      .hud-header { top:calc(12px + env(safe-area-inset-top,0px)); left:16px; }
+      .hud-header .stage-close { top:26px; }
+      .wordmark { font-size:11px; } .wordmark-rest { font-size:9px; }
+      .map-wrap { top:12px; right:16px; } .map-wrap canvas { width:58px; height:58px; }
+      .map-clear canvas { width:68px; height:68px; }
+      .controls { left:8px; right:8px; bottom:calc(8px + env(safe-area-inset-bottom,0px)); }
+      .hud button { min-width:44px; min-height:44px; padding:4px 6px; }
+      .hud button.pill { padding:0 6px; }
+      .index > span { font-size:26px; }
+      .work-info { left:16px; bottom:calc(60px + env(safe-area-inset-bottom,0px)); max-width:calc(100% - 32px); }
+      .video-nav-ready .work-info { bottom:calc(108px + env(safe-area-inset-bottom,0px)); }
+      .profile { right:16px; top:80px; }
     }
+    @media(max-width:340px) {
+      .map-clear { top:calc(12px + env(safe-area-inset-top,0px)); padding-bottom:14px; }
+    }
+
   `,
 })
 export class Whitebox implements AfterViewInit, OnDestroy {
@@ -216,6 +232,8 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   readonly zoomX = signal(0);
   readonly zoomY = signal(0);
   private zoomPointers = new Map<number, {x: number; y: number}>();
+  private zoomBackdropTap?: { id: number; x: number; y: number };
+  readonly nearRetreat = signal(false);
   private zoomPointerType = '';
   private zoomTouchStart?: { x: number; y: number };
   private zoomTap?: { x: number; y: number; time: number };
@@ -259,7 +277,6 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   videoViewing(): boolean { return isVideoViewing(this.videoState()); }
   showCenterPlay(): boolean { return this.videoTrial() === 'center' && canShowPlayAffordance(this.videoState()) && !this.videoViewing(); }
   showNavPlay(): boolean { return this.videoTrial() === 'nav' && canShowPlayAffordance(this.videoState()) && !this.videoViewing(); }
-  indexLabel(): string | null { return selectedIndexLabel(this.position(), this.total()); }
   mapLabel(): string { return mapAriaLabel(this.uiState() === 'clear'); }
   readonly edgeFinish = signal<EdgeFinish>(this.debug && new URLSearchParams(window.location.search).get('edges') === 'matte' ? 'matte' : 'glass');
   readonly layouts = [{ key: 'winding' as const, label: 'S: 奥行き' }, ...(Object.keys(LAYOUTS) as LayoutName[]).map(key => ({ key, label: LAYOUTS[key].label }))];
@@ -326,6 +343,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   private readonly activity = new AbortController();
   private readonly injector = inject(Injector);
   private engine?: WhiteboxEngine;
+  backAway(): void { this.engine?.backAway(); }
 
   ngAfterViewInit(): void {
     const canvas = document.createElement('canvas');
@@ -375,6 +393,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
       if (position) this.wake();
     });
     this.engine.setZoomListener(() => this.openZoom());
+    this.engine.setNearRetreatListener(available => this.nearRetreat.set(available));
     this.startVideoUiLoop();
     queueMicrotask(() => {
       const engine = this.engine;
@@ -416,7 +435,12 @@ export class Whitebox implements AfterViewInit, OnDestroy {
           return;
         }
       }
-      if (event.key === 'Escape' && this.zoomUrl()) this.closeZoom();
+      if (event.key === 'Escape') {
+        if (this.zoomUrl()) this.closeZoom();
+        else if (this.position()) this.command('release');
+        else if (this.nearRetreat()) this.engine?.backAway();
+        return;
+      }
       if (event.key === 'Enter' && this.position() && !this.zoomUrl() && !this.videoViewing()) {
         if (event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|BUTTON|A|SELECT)$/.test(event.target.tagName)) return;
         event.preventDefault();
@@ -624,6 +648,7 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   }
   closeZoom(): void {
     this.zoomPointers.clear();
+    this.zoomBackdropTap = undefined;
     this.pinchDistance = 0;
     this.zoomPointerType = '';
     this.zoomTouchStart = undefined;
@@ -698,7 +723,10 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   }
   zoomPointerDown(event: PointerEvent): void {
     if (this.clearZoomOpen()) {
-      if (event.button !== 0 || this.zoomPointers.size >= 2) return;
+      if (event.button !== 0) return;
+      this.zoomBackdropTap = this.zoomPointers.size === 0 && event.target === event.currentTarget
+        ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined;
+      if (this.zoomPointers.size >= 2) return;
       this.zoomPointerType = event.pointerType;
       if (event.pointerType === 'touch' && this.zoomPointers.size === 0) {
         this.zoomTouchStart = { x: event.clientX, y: event.clientY };
@@ -716,6 +744,10 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   zoomPointerMove(event: PointerEvent): void {
     const before = this.zoomPointers.get(event.pointerId);
     if (!before) return;
+    const backdrop = this.zoomBackdropTap;
+    if (backdrop && Math.hypot(event.clientX - backdrop.x, event.clientY - backdrop.y) > 8) {
+      this.zoomBackdropTap = undefined;
+    }
     const dx = event.clientX - before.x, dy = event.clientY - before.y;
     this.zoomPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const points = [...this.zoomPointers.values()];
@@ -744,6 +776,14 @@ export class Whitebox implements AfterViewInit, OnDestroy {
   zoomPointerUp(event: PointerEvent): void {
     if (this.clearZoomOpen()) {
       if (!this.zoomPointers.has(event.pointerId)) return;
+      const backdrop = this.zoomBackdropTap;
+      this.zoomBackdropTap = undefined;
+      if (event.type === 'pointerup' && backdrop?.id === event.pointerId
+        && Math.hypot(event.clientX - backdrop.x, event.clientY - backdrop.y) <= 8
+        && document.elementFromPoint(event.clientX, event.clientY) === event.currentTarget) {
+        this.closeZoom();
+        return;
+      }
       if (event.type === 'pointerup' && this.zoomTouchStart) {
         const tap = { x: event.clientX, y: event.clientY, time: performance.now() };
         const prior = this.zoomTap;

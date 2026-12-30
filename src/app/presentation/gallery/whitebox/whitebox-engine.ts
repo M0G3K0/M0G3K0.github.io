@@ -15,7 +15,7 @@ import { parseMoveTrial, type MoveTrial } from './move-trial';
 import { boardSurfaceDistance, hitsThrough, moveFadeOpacity, sightBlocked, VIEWING } from './board-visibility';
 import { parseLodTrial, posterUrl, type LodTrial } from './artwork-lod';
 import { parseBackTrial, parseTourEndTrial, parseUiStateTrial, type BackTrial, type TourEndTrial, type UiStateTrial } from './ui-state-trial';
-import { chooseRetreatStand } from './retreat-position';
+import { chooseRetreatStand, nearRetreatPathClear } from './retreat-position';
 import { mapHeadingAngle } from './map-draw';
 import { ArtworkTextureManager, type ArtworkLodSnapshot } from './artwork-textures';
 import { PerfMeter, type PerfSnapshot } from './perf-meter';
@@ -449,6 +449,39 @@ export class WhiteboxEngine {
     this.navigation.command(command);
   }
 
+  private nearRetreatListener?: (available: boolean) => void;
+  private lastNearCheck = -Infinity;
+  setNearRetreatListener(listener: (available: boolean) => void): void { this.nearRetreatListener = listener; }
+
+  private nearRetreatTarget(): THREE.Vector3 | undefined {
+    if (this.paused || this.selected >= 0 || this.navigation.isTransitioning() || this.navigation.isTouring()) return;
+    this.camera.updateMatrixWorld();
+    const ray = new THREE.Raycaster();
+    ray.far = 5.5;
+    const faceAt = (x: number) => {
+      ray.setFromCamera(new THREE.Vector2(x, 0), this.camera);
+      return ray.intersectObjects(this.activeBoards, true).find(hit => hit.object.userData['artworkFace'])?.object;
+    };
+    const center = faceAt(0);
+    if (!center || faceAt(-0.4) !== center || faceAt(0.4) !== center) return;
+
+    const back = this.camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize().negate();
+    const side = new THREE.Vector3(-back.z, 0, back.x);
+    // Prefer a straight pull. Try stepping slightly sideways if another board is behind us.
+    for (const [distance, offset] of [[2.8, 0], [2, 0], [1.2, 0], [2.4, 1.4], [2.4, -1.4], [1, 1.5], [1, -1.5]]) {
+      const to = this.camera.position.clone().addScaledVector(back, distance).addScaledVector(side, offset);
+      if (nearRetreatPathClear(this.camera.position, to, this.activeBoards)) return to;
+    }
+    return undefined;
+  }
+
+  backAway(): void {
+    const to = this.nearRetreatTarget();
+    if (!to) return;
+    this.nearRetreatListener?.(false);
+    this.command({ type: 'retreat', position: to, near: true });
+  }
+
   private pick(x: number, y: number): void {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const raycaster = new THREE.Raycaster();
@@ -471,6 +504,7 @@ export class WhiteboxEngine {
       this.command({ type: 'focus', index });
       return;
     }
+    if (this.isFocusSettled()) { this.command({ type: 'release' }); return; }
     const floorHit = new THREE.Vector3();
     if (raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), floorHit)) {
       floorHit.y = 1.65;
@@ -530,6 +564,10 @@ export class WhiteboxEngine {
         eligibleWork: work === 0 || work === 7 ? work : -1,
         boards: this.activeBoards,
       });
+    }
+    if (time - this.lastNearCheck >= 120) {
+      this.lastNearCheck = time;
+      this.nearRetreatListener?.(!!this.nearRetreatTarget());
     }
     this.renderer.render(this.scene, this.camera);
     this.drawMap();

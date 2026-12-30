@@ -114,6 +114,19 @@ export function retreatPathClear(from: THREE.Vector3, to: THREE.Vector3, boards:
   return pathClear(from, to, boards.map(prepareBoard));
 }
 
+/** Backing away may leave a clearance zone it already occupies, on the same side. */
+export function nearRetreatPathClear(from: THREE.Vector3, to: THREE.Vector3, boards: THREE.Mesh[]): boolean {
+  return boards.map(prepareBoard).every(board => {
+    if (!crossesBoard(from, to, board, RETREAT.clearance)) return true;
+    const start = from.clone().applyMatrix4(board.inverse);
+    const end = to.clone().applyMatrix4(board.inverse);
+    return Math.abs(start.x) < board.halfWidth + RETREAT.clearance
+      && Math.abs(start.z) < RETREAT.clearance
+      && start.z * end.z > 0
+      && Math.abs(end.z) >= RETREAT.clearance;
+  });
+}
+
 function yawToward(from: THREE.Vector3, to: THREE.Vector3): number {
   return Math.atan2(-(to.x - from.x), -(to.z - from.z));
 }
